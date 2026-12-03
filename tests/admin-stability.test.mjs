@@ -355,6 +355,25 @@ async function dashboardHarness({ failStats = false, deferStats = false, crypto 
   return { hooks, profiles, saves, stats, cloud, uploads };
 }
 
+async function openDashboardSection(hooks, label) {
+  const button = hooks.nodes((node) =>
+    node.type === "button" && JSON.stringify(node.props.children).includes(label)
+  )[0];
+  assert.ok(button, `Missing dashboard section: ${label}`);
+  button.props.onClick();
+  await hooks.flush();
+}
+
+async function openCreateMerchant(hooks) {
+  await openDashboardSection(hooks, "商家管理");
+  const button = hooks.nodes((node) =>
+    node.type === "button" && JSON.stringify(node.props.children).includes("新增商家")
+  )[0];
+  assert.ok(button);
+  button.props.onClick();
+  await hooks.flush();
+}
+
 test("a late merchant response cannot replace the currently selected merchant", async () => {
   const { hooks, profiles } = await dashboardHarness();
   assert.equal(profiles[0].params.merchantId, "A");
@@ -367,6 +386,7 @@ test("a late merchant response cannot replace the currently selected merchant", 
   await hooks.flush();
   profiles[0].resolve(profile("A"));
   await hooks.flush();
+  await openDashboardSection(hooks, "商家资料");
   const inputs = hooks.nodes((node) => node.type === "input" && node.props.value === "Store B");
   assert.equal(inputs.length, 1);
   assert.equal(hooks.nodes((node) => node.type === "input" && node.props.value === "Store A").length, 0);
@@ -374,6 +394,7 @@ test("a late merchant response cannot replace the currently selected merchant", 
 
 test("cloud dashboard exposes matching quick QR and NFC entry links", async () => {
   const { hooks } = await dashboardHarness();
+  await openDashboardSection(hooks, "活动入口");
   const qr = hooks.nodes((node) => node.type === "QRCodeCanvas")[0];
   assert.ok(qr);
 
@@ -393,6 +414,7 @@ test("failed profile loads hide editable defaults and expose retry", async () =>
   const { hooks, profiles, saves } = await dashboardHarness();
   profiles[0].reject(new Error("Profile unavailable"));
   await hooks.flush();
+  await openDashboardSection(hooks, "商家资料");
   assert.equal(hooks.nodes((node) => node.type === "button" && node.props.className === "admin-save-profile").length, 0);
   const form = hooks.nodes((node) => node.type === "form" && node.props.className === "admin-profile-form")[0];
   await form.props.onSubmit({ preventDefault() {} });
@@ -410,6 +432,7 @@ test("save requests are single flight and stale save responses do not overwrite 
   const { hooks, profiles, saves } = await dashboardHarness();
   profiles[0].resolve(profile("A"));
   await hooks.flush();
+  await openDashboardSection(hooks, "商家资料");
   const form = hooks.nodes((node) => node.type === "form" && node.props.className === "admin-profile-form")[0];
   const first = form.props.onSubmit({ preventDefault() {} });
   const second = form.props.onSubmit({ preventDefault() {} });
@@ -458,6 +481,7 @@ test("a late image upload cannot attach the old merchant image to the new mercha
   const { hooks, profiles, uploads } = await dashboardHarness();
   profiles[0].resolve(profile("A"));
   await hooks.flush();
+  await openDashboardSection(hooks, "商家资料");
   const input = hooks.nodes((node) => node.type === "input" && node.props.type === "file")[0];
   const pendingUpload = input.props.onChange({ target: { files: [{ type: "image/jpeg", name: "store.jpg" }], value: "" } });
   assert.ok(uploads[0].path.startsWith("A/"));
@@ -481,6 +505,7 @@ test("generated merchant passwords use sixteen cryptographic bytes and a mixed-c
       return bytes;
     } },
   });
+  await openCreateMerchant(hooks);
   const password = hooks.nodes((node) => node.type === "input" && node.props.placeholder === "\u81f3\u5c11 6 \u4f4d")[0];
   assert.equal(randomBytes, 16);
   assert.match(password.props.value, /^Tt9![a-f0-9]{32}$/);
@@ -488,6 +513,7 @@ test("generated merchant passwords use sixteen cryptographic bytes and a mixed-c
 
 test("unavailable cryptographic randomness leaves the password empty for manual entry", async () => {
   const { hooks } = await dashboardHarness();
+  await openCreateMerchant(hooks);
   const password = hooks.nodes((node) => node.type === "input" && node.props.placeholder === "\u81f3\u5c11 6 \u4f4d")[0];
   assert.equal(password.props.value, "");
   const generate = hooks.nodes((node) => node.type === "button" && node.props.children === "\u751f\u6210\u5bc6\u7801")[0];

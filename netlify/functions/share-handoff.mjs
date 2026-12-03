@@ -6,17 +6,53 @@ const MAX_BODY_BYTES = 24 * 1024;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ALLOWED_SOURCES = new Set(["nfc", "qrcode", "qr", "direct", "unknown"]);
 
-function jsonResponse(status, body) {
-  return new Response(JSON.stringify(body), {
+export const config = {
+  rateLimit: { windowLimit: 120, windowSize: 60, aggregateBy: ["ip", "domain"] },
+};
+
+function jsonResponse(status, body, corsOrigin = "*") {
+  const corsHeaders = corsOrigin ? {
+    "access-control-allow-origin": corsOrigin,
+    "access-control-allow-methods": "GET,POST,OPTIONS",
+    "access-control-allow-headers": "content-type",
+    ...(corsOrigin === "*" ? {} : { vary: "origin" }),
+  } : {};
+  return new Response(status === 204 ? null : JSON.stringify(body), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
-      "access-control-allow-origin": "*",
-      "access-control-allow-methods": "GET,POST,OPTIONS",
-      "access-control-allow-headers": "content-type",
       "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      ...corsHeaders,
     },
   });
+}
+
+function configuredOrigin(value) {
+  try {
+    const url = new URL(value);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+function allowedWriteOrigin(request, env) {
+  const allowed = new Set([
+    env.URL,
+    env.DEPLOY_PRIME_URL,
+    ...(env.SHARE_HANDOFF_ALLOWED_ORIGINS || "").split(/[\s,]+/),
+  ].map(configuredOrigin).filter(Boolean));
+  const originHeader = request.headers.get("origin");
+  if (!originHeader) return null;
+  const origin = configuredOrigin(originHeader);
+  if (!origin || originHeader !== origin || !allowed.has(origin)) return null;
+  const site = request.headers.get("sec-fetch-site");
+  if (site === "cross-site" || site === "same-site") return null;
+  return origin;
 }
 
 function getSupabaseClient() {
@@ -147,9 +183,17 @@ export function createShareHandoffHandler({
   logger = console,
 } = {}) {
   return async function handler(request) {
-    if (request.method === "OPTIONS") return jsonResponse(200, { ok: true });
+    const writeOrigin = ["OPTIONS", "POST"].includes(request.method) ? allowedWriteOrigin(request, env) : "*";
+    if (request.method === "OPTIONS") {
+      return writeOrigin
+        ? jsonResponse(204, { ok: true }, writeOrigin)
+        : jsonResponse(403, { ok: false, message: "请求来源不受信任" }, null);
+    }
     if (!new Set(["GET", "POST"]).has(request.method)) {
       return jsonResponse(405, { ok: false, message: "请求方式不支持" });
+    }
+    if (request.method === "POST" && !writeOrigin) {
+      return jsonResponse(403, { ok: false, message: "请求来源不受信任" }, null);
     }
 
     try {
@@ -178,7 +222,7 @@ export function createShareHandoffHandler({
           handoffId,
           expiresAt,
           launchUrl: buildMiniappLaunchUrl(handoffId, env),
-        });
+        }, writeOrigin);
       }
 
       const handoffId = new URL(request.url).searchParams.get("id") || "";
@@ -207,13 +251,13 @@ export function createShareHandoffHandler({
         expiresAt: data.expires_at,
       });
     } catch (error) {
-      if (error instanceof RequestError) return jsonResponse(error.status, { ok: false, message: error.message });
+      if (error instanceof RequestError) return jsonResponse(error.status, { ok: false, message: error.message }, writeOrigin);
       const missingTable = error?.code === "42P01";
       logger.error("Share handoff failed", { code: error?.code || "unexpected" });
       return jsonResponse(500, {
         ok: false,
         message: missingTable ? "草稿交接数据表尚未创建" : "草稿交接暂时不可用，请稍后重试",
-      });
+      }, writeOrigin);
     }
   };
 }

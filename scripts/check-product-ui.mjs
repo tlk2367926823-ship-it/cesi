@@ -25,16 +25,21 @@ const profile = {
   meituanUrl: "https://www.meituan.com/", dianpingUrl: "https://www.dianping.com/",
 };
 const draft = {
-  title: "学车前想了解的几件事", body: "最近在整理深圳学车的信息，把汇职驾校加入了备选。\n\n比较关注练车安排和教练指导，想进一步了解实际服务。具体安排以到店确认为准。",
-  tags: ["深圳学车", "驾校参考"], materialType: "image", style: "real_experience", cta: "了解实际信息",
+  title: "学车前，我想先问清楚这几件事", body: "最近在看驾校，我最想先弄清楚练车时间怎么安排、教练会怎么指导。深圳汇职驾校我先记下了，准备再问问课程和预约方式，看看适不适合自己的时间。",
+  tags: ["深圳学车", "驾校参考"], materialType: "image", style: "real_experience", cta: "先了解清楚，再做决定",
   generationSource: "template", generationNotice: "测试模板，未调用真实 AI",
+};
+const platformDrafts = {
+  redbook: draft,
+  meituan: { ...draft, title: "美团评价参考", body: "这是根据美团发布场景调整后的文案。" },
+  dianping: { ...draft, title: "大众点评探店参考", body: "这是根据大众点评发布场景调整后的文案。" },
 };
 const pages = [];
 let assertions = 0;
-async function fixture({ viewport = { width: 390, height: 844 }, official = false, sdkFailure = false, profileFailure = false, generationDelay = 0 } = {}) {
-  const context = await browser.newContext({ viewport, userAgent: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36" });
+async function fixture({ viewport = { width: 390, height: 844 }, userAgent = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36", official = false, sdkFailure = false, profileFailure = false, generationFailure = false, generationDelay = 0 } = {}) {
+  const context = await browser.newContext({ viewport, userAgent });
   const page = await context.newPage();
-  const state = { events: [], generateCalls: 0, handoffCalls: 0, profileFailure, generationFailure: false };
+  const state = { events: [], generateCalls: 0, handoffCalls: 0, profileFailure, generationFailure };
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await context.addInitScript(() => {
@@ -69,9 +74,12 @@ async function fixture({ viewport = { width: 390, height: 844 }, official = fals
       body = { ok: true };
     } else if (path.endsWith("/generate-draft")) {
       state.generateCalls++;
+      const request = route.request().postDataJSON();
       await delay(generationDelay);
       status = state.generationFailure ? 503 : 200;
-      body = state.generationFailure ? { ok: false, message: "测试网络故障" } : { ok: true, draft };
+      body = state.generationFailure
+        ? { ok: false, message: "测试网络故障" }
+        : { ok: true, draft: platformDrafts[request.platform] || draft };
     } else if (path.endsWith("/xhs-share")) {
       body = official ? {
         enabled: true, message: "官方分享已准备",
@@ -103,7 +111,6 @@ async function fixture({ viewport = { width: 390, height: 844 }, official = fals
   return { context, page, state, errors };
 }
 async function generate(page) {
-  await page.getByRole("button", { name: "生成分享草稿", exact: true }).click();
   await page.getByRole("heading", { name: draft.title }).waitFor();
   await page.locator(".asset-actions button").first().waitFor();
 }
@@ -148,21 +155,41 @@ try {
   browser = await chromium.launch({ channel: "msedge", headless: true });
   for (const viewport of [{ width: 320, height: 680 }, { width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1440, height: 1000 }]) {
     const { page } = await fixture({ viewport });
-    await page.getByRole("heading", { name: profile.name, exact: true }).waitFor();
-    await page.locator(".merchant-gallery img").first().evaluate(image => image.decode());
-    await checkLayout(page, `intro-${viewport.width}`);
     await generate(page);
+    assert.equal(await page.getByRole("button", { name: "开始分享打卡", exact: true }).count(), 0, "The entry page must be skipped");
+    assert.equal(await page.getByRole("group", { name: "发布平台" }).count(), 1, "Platform selection belongs on the generated result");
+    assertions += 2;
     await page.locator(".preview-card img").evaluate(image => image.decode());
     await checkLayout(page, `draft-${viewport.width}`);
-    await page.getByRole("button", { name: "准备分享到小红书" }).click();
     await openFallbacks(page);
     await page.getByRole("button", { name: "打开系统分享", exact: true }).waitFor();
-    await checkLayout(page, `publish-${viewport.width}`);
+    await checkLayout(page, `merged-share-${viewport.width}`);
   }
   {
     const { page, state } = await fixture();
     await generate(page);
-    await page.getByRole("button", { name: "准备分享到小红书" }).click();
+    assert.equal(state.generateCalls, 1);
+    const platformGroup = page.getByRole("group", { name: "发布平台" });
+    await platformGroup.getByRole("button", { name: /美团/ }).click();
+    await page.getByRole("heading", { name: platformDrafts.meituan.title, exact: true }).waitFor();
+    assert.equal(state.generateCalls, 2, "Changing platform must request adapted copy");
+    await platformGroup.getByRole("button", { name: /小红书/ }).click();
+    await page.getByRole("heading", { name: draft.title, exact: true }).waitFor();
+    assert.equal(state.generateCalls, 2, "Returning to a generated platform should use its cached copy");
+    assertions += 3;
+  }
+  {
+    const android = await fixture();
+    await generate(android.page);
+    await android.page.getByText("建议使用手机浏览器", { exact: true }).waitFor();
+    const ios = await fixture({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1" });
+    await generate(ios.page);
+    assert.equal(await ios.page.getByText("建议使用手机浏览器", { exact: true }).count(), 0);
+    assertions += 2;
+  }
+  {
+    const { page, state } = await fixture();
+    await generate(page);
     await openFallbacks(page);
     const share = page.getByRole("button", { name: "打开系统分享", exact: true });
     await share.waitFor();
@@ -177,7 +204,6 @@ try {
     await page.getByRole("heading", { name: draft.title }).waitFor();
     assert.equal(state.generateCalls, 1);
     assertions += 4;
-    await page.getByRole("button", { name: "准备分享到小红书" }).click();
     await openFallbacks(page);
     await page.evaluate(() => { window.__shareMode = "success"; });
     await page.getByRole("button", { name: "打开系统分享", exact: true }).click();
@@ -187,25 +213,26 @@ try {
   {
     const { page, state } = await fixture();
     await generate(page);
-    await page.getByRole("button", { name: "准备分享到小红书" }).click();
-    const openMiniapp = page.getByRole("button", { name: "打开小红书小程序", exact: true });
-    await openMiniapp.evaluate(button => { button.click(); button.click(); });
+    const prepareMiniapp = page.getByRole("button", { name: "复制文案并打开小红书", exact: true });
+    await prepareMiniapp.click();
+    await page.getByRole("button", { name: "文案已复制，点击打开小红书", exact: true }).waitFor();
+    const openMiniapp = page.getByRole("button", { name: "文案已复制，点击打开小红书", exact: true });
+    await openMiniapp.click();
     await page.getByText("本地预览已完成草稿交接，但不会打开小红书；部署后可进行真机测试", { exact: true }).waitFor();
     assert.equal(state.handoffCalls, 1);
     assert.equal(state.events.filter(event => event.eventType === "share_click").length, 0);
     await delay(1200);
-    assert.equal(await openMiniapp.isDisabled(), false);
+    const appFallback = page.getByRole("button", { name: "打开小红书 App", exact: true });
+    await appFallback.waitFor();
+    assert.equal(await appFallback.isDisabled(), false);
     assertions += 3;
   }
   {
     const { page, state } = await fixture({ profileFailure: true });
     await page.getByRole("heading", { name: "商家资料暂不可用" }).waitFor();
-    assert.equal(await page.getByRole("button", { name: "生成分享草稿", exact: true }).isVisible(), false);
     state.profileFailure = false;
-    await page.getByRole("button", { name: "重新加载", exact: true }).click();
-    await page.getByRole("heading", { name: profile.name, exact: true }).waitFor();
     state.generationFailure = true;
-    await page.getByRole("button", { name: "生成分享草稿", exact: true }).click();
+    await page.getByRole("button", { name: "重新加载", exact: true }).click();
     await page.getByText("测试网络故障", { exact: true }).waitFor();
     state.generationFailure = false;
     await page.getByRole("button", { name: "重试", exact: true }).click();
@@ -214,19 +241,16 @@ try {
   }
   {
     const { page, state } = await fixture({ generationDelay: 700 });
-    await page.getByRole("button", { name: "生成分享草稿", exact: true }).evaluate(button => { button.click(); button.click(); });
-    await page.getByRole("button", { name: "返回", exact: true }).click();
-    await delay(1100);
-    assert.equal(await page.getByRole("heading", { name: profile.name, exact: true }).isVisible(), true);
-    assert.ok(state.generateCalls <= 1);
+    await generate(page);
+    assert.equal(state.generateCalls, 1, "Direct entry must start only one generation request");
+    assert.equal(await page.getByRole("button", { name: "开始分享打卡", exact: true }).count(), 0);
     assertions += 2;
   }
   {
     const { page } = await fixture({ official: true, sdkFailure: true });
     await generate(page);
-    await page.getByRole("button", { name: "准备分享到小红书" }).click();
     await openFallbacks(page);
-    await page.getByRole("button", { name: "复制完整文案", exact: true }).click();
+    await page.getByRole("button", { name: "复制文案", exact: true }).click();
     await page.getByRole("button", { name: "网页官方分享", exact: true }).click();
     await page.getByText("小红书官方分享未完成，可重试或主动选择备用方式。", { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.__sdkCalls), 1);
@@ -240,12 +264,11 @@ try {
   {
     const { page } = await fixture({ official: true });
     await generate(page);
-    await page.getByRole("button", { name: "准备分享到小红书" }).click();
     await openFallbacks(page);
     const share = page.getByRole("button", { name: "网页官方分享", exact: true });
     await share.waitFor();
     assert.equal(await share.isDisabled(), true, "Official sharing requires an explicit copy first");
-    await page.getByRole("button", { name: "复制完整文案", exact: true }).click();
+    await page.getByRole("button", { name: "复制文案", exact: true }).click();
     await share.click();
     await delay(1200);
     await share.evaluate(button => button.click());
@@ -255,14 +278,6 @@ try {
   }
   {
     const { page } = await fixture({ viewport: { width: 320, height: 680 } });
-    await page.goto(`${origin}/?keyword=on`);
-    await page.getByRole("button", { name: "选择分享重点", exact: true }).click();
-    await page.getByRole("dialog", { name: "分享重点" }).waitFor();
-    await page.getByRole("checkbox").first().check();
-    await checkLayout(page, "keywords-320");
-    await page.keyboard.press("Escape");
-    assert.equal(await page.getByRole("dialog").isVisible(), false);
-    assertions++;
     await page.goto(`${origin}/admin`);
     await page.getByRole("heading", { name: "滔田 AI 商家后台", exact: true }).waitFor();
     await checkLayout(page, "admin-login-320");
@@ -274,7 +289,7 @@ try {
       navigator.clipboard.writeText = () => new Promise(resolve => { window.__resolveCopy = resolve; });
     });
     await page.getByRole("button", { name: "复制文案", exact: true }).click();
-    await page.getByRole("button", { name: "重新生成", exact: true }).click();
+    await page.getByRole("button", { name: "换一版文案", exact: true }).click();
     await page.getByRole("heading", { name: draft.title }).waitFor();
     await page.evaluate(() => window.__resolveCopy());
     await delay(50);
@@ -284,9 +299,8 @@ try {
   {
     const { page } = await fixture({ official: true });
     await generate(page);
-    await page.getByRole("button", { name: "准备分享到小红书" }).click();
     await openFallbacks(page);
-    await page.getByRole("button", { name: "复制完整文案", exact: true }).click();
+    await page.getByRole("button", { name: "复制文案", exact: true }).click();
     await page.getByRole("button", { name: "网页官方分享", exact: true }).waitFor();
     await page.evaluate(() => { const previousNow = Date.now; Date.now = () => previousNow() + 400000; });
     await page.getByRole("button", { name: "网页官方分享", exact: true }).click();
@@ -295,7 +309,7 @@ try {
     assertions++;
   }
   for (const { errors } of pages) assert.deepEqual(errors, [], "Browser runtime errors");
-  console.log(`UI checks passed: ${assertions} assertions, 14 screenshots, isolated Microsoft Edge. No live accounts, uploads or AI calls.`);
+  console.log(`UI checks passed: ${assertions} assertions, 9 screenshots, isolated Microsoft Edge. No live accounts, uploads or AI calls.`);
 } finally {
   await browser?.close();
   server.kill();

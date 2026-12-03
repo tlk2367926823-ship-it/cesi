@@ -18,6 +18,7 @@ function jsonResponse(statusCode, body) {
       "access-control-allow-methods": "GET,PUT,OPTIONS",
       "access-control-allow-headers": "content-type,authorization",
       "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
       vary: "Authorization",
     },
   });

@@ -23,10 +23,10 @@ export const previewProfile = Object.freeze({
   meituanUrl: "", dianpingUrl: "", xiaohongshuUrl: "",
 });
 export const previewDraft = Object.freeze({
-  title: "\u5b66\u8f66\u524d\u60f3\u4e86\u89e3\u7684\u51e0\u4ef6\u4e8b",
-  body: "\u3010\u672c\u5730\u6a21\u677f\u9884\u89c8\uff0c\u975e\u771f\u5b9e AI \u751f\u6210\u3011\n\n\u6700\u8fd1\u5728\u6574\u7406\u6df1\u5733\u5b66\u8f66\u7684\u4fe1\u606f\uff0c\u6bd4\u8f83\u5173\u6ce8\u7ec3\u8f66\u5b89\u6392\u548c\u6559\u7ec3\u6307\u5bfc\u3002\u60f3\u8fdb\u4e00\u6b65\u4e86\u89e3\u5b9e\u9645\u670d\u52a1\uff0c\u5177\u4f53\u5b89\u6392\u4ee5\u5230\u5e97\u786e\u8ba4\u4e3a\u51c6\u3002",
+  title: "学车前，我想先问清楚这几件事",
+  body: "最近在看驾校，我最想先弄清楚练车时间怎么安排、教练会怎么指导。深圳汇职驾校我先记下了，准备再问问课程和预约方式，看看适不适合自己的时间。",
   tags: ["\u6df1\u5733\u5b66\u8f66", "\u9a7e\u6821\u53c2\u8003"],
-  materialType: "image", style: "real_experience", cta: "\u4e86\u89e3\u5b9e\u9645\u4fe1\u606f",
+  materialType: "image", style: "real_experience", cta: "\u5148\u4e86\u89e3\u6e05\u695a\uff0c\u518d\u505a\u51b3\u5b9a",
   generationSource: "template", generationNotice: previewMessage,
 });
 

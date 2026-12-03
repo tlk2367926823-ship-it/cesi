@@ -1,26 +1,26 @@
-import { ArrowLeft, Check, CheckCircle2, ChevronDown, ChevronRight, Clipboard, Download, ExternalLink, ImageOff, Loader2, RefreshCw, Send, Share2, Smartphone, Wand2, X } from "lucide-react";
+import { ArrowLeft, Check, CheckCircle2, ChevronDown, ChevronRight, Clipboard, Download, ExternalLink, ImageOff, Lightbulb, Loader2, RefreshCw, Send, Share2, Smartphone, Sparkles, Wand2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getSourceLabel } from "./activityConfig";
 import { AdminDashboard } from "./AdminDashboard";
 import { getMerchantFromUrl, trackProductEntry, trackShareClick } from "./analytics";
-import { clearShareState, loadSavedShareState, saveShareState } from "./localState";
+import { loadSavedShareState, saveShareState } from "./localState";
 import { defaultMerchantProfile, fetchMerchantProfile } from "./merchantProfile";
 import { getMerchantAssets, selectAsset } from "./mockAssets";
 import { CopyPublisher, DeeplinkPublisher, NativeSharePublisher, getFullShareText, openReviewAppFirst, prepareShareFiles } from "./publishers";
 import { generateShareDraft } from "./qwen";
 import { invokeXhsShare, prepareXhsShare, type XhsPreparation } from "./xhsShare";
-import { createXhsMiniappHandoff, openXhsMiniapp } from "./xhsMiniapp";
+import { createXhsMiniappHandoff, openXhsMiniapp, type XhsMiniappHandoff } from "./xhsMiniapp";
 import type { AppStep, KeywordSelection, MockAsset, PublishResult, ShareDraft, SharePlatform } from "./types";
 
-const platforms: Array<{ id: SharePlatform; label: string; hint: string; logo: string }> = [
-  { id: "redbook", label: "小红书", hint: "图文分享", logo: "小" },
-  { id: "meituan", label: "美团", hint: "门店评价", logo: "美" },
-  { id: "dianping", label: "大众点评", hint: "探店评价", logo: "评" },
+const platforms: Array<{ id: SharePlatform; label: string; hint: string; tagline: string; logo: string }> = [
+  { id: "redbook", label: "小红书", hint: "图文种草", tagline: "种草传播 · 内容分享", logo: "小" },
+  { id: "meituan", label: "美团", hint: "门店评价", tagline: "提升评分 · 增加曝光", logo: "美" },
+  { id: "dianping", label: "大众点评", hint: "探店评价", tagline: "探店推荐 · 口碑传播", logo: "评" },
 ];
-const progressSteps = ["读取商家资料", "整理分享内容", "匹配商家素材"];
+const progressSteps = ["读取商家信息", "生成分享文案", "准备分享图片"];
 const platformName = (platform: SharePlatform) => platforms.find(item => item.id === platform)!.label;
 type PublishMode = "recommended" | "official" | "native" | "manual";
-type XhsFlowState = "ready" | "connecting" | "opened" | "returned";
+type XhsFlowState = "ready" | "connecting" | "prepared" | "opened" | "fallback" | "returned";
 
 export default function App() {
   const context = useMemo(() => {
@@ -35,6 +35,7 @@ export default function App() {
     };
   }, []);
   const scope = `${context.merchantId}:${context.campaign}`;
+  const isAndroidDevice = /Android/i.test(navigator.userAgent);
   const [step, setStep] = useState<AppStep>("intro");
   const [profile, setProfile] = useState(defaultMerchantProfile);
   const [profileState, setProfileState] = useState<"loading" | "ready" | "error">("loading");
@@ -57,9 +58,11 @@ export default function App() {
   const [mediaError, setMediaError] = useState("");
   const [mediaRetry, setMediaRetry] = useState(0);
   const [xhs, setXhs] = useState<XhsPreparation | null>(null);
+  const [xhsHandoff, setXhsHandoff] = useState<XhsMiniappHandoff | null>(null);
   const [xhsError, setXhsError] = useState("");
   const [xhsRetry, setXhsRetry] = useState(0);
   const [publishBusy, setPublishBusy] = useState(false);
+  const [platformAdapting, setPlatformAdapting] = useState(false);
   const [publishMode, setPublishMode] = useState<PublishMode | null>(null);
   const [xhsFlowState, setXhsFlowState] = useState<XhsFlowState>("ready");
   const [downloadBusy, setDownloadBusy] = useState(false);
@@ -67,6 +70,9 @@ export default function App() {
   const generation = useRef(0);
   const generationTimer = useRef<number>();
   const generationController = useRef<AbortController>();
+  const platformController = useRef<AbortController>();
+  const platformOperation = useRef(0);
+  const platformDrafts = useRef<Partial<Record<SharePlatform, ShareDraft>>>({});
   const generating = useRef(false);
   const publishLock = useRef(false);
   const downloadLock = useRef(false);
@@ -79,6 +85,7 @@ export default function App() {
   const awaitingReturn = useRef(false);
   const mounted = useRef(true);
   const restored = useRef(false);
+  const autoGenerationStarted = useRef(false);
   const payload = draft ? { ...draft, assets: [asset.url] } : null;
   const assets = useMemo(() => getMerchantAssets(profile), [profile]);
 
@@ -121,6 +128,7 @@ export default function App() {
       generation.current += 1;
       window.clearInterval(generationTimer.current);
       generationController.current?.abort();
+      platformController.current?.abort();
       operation.current += 1;
       publishController.current?.abort();
       window.clearTimeout(publishTimer.current);
@@ -149,6 +157,7 @@ export default function App() {
           setDraft(saved.draft);
           setAsset(savedAsset);
           setPlatform(saved.platform);
+          platformDrafts.current = { [saved.platform]: saved.draft };
           setStep("result");
           setMessage("已恢复上次草稿");
         } else if (!restored.current) {
@@ -164,6 +173,12 @@ export default function App() {
       });
     return () => controller.abort();
   }, [context, profileRetry, scope]);
+
+  useEffect(() => {
+    if (context.isAdmin || profileState !== "ready" || step !== "intro" || draft || !restored.current || autoGenerationStarted.current) return;
+    autoGenerationStarted.current = true;
+    void handleGenerate();
+  }, [context.isAdmin, draft, profileState, step]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -210,8 +225,8 @@ export default function App() {
     return () => { controller.abort(); window.clearTimeout(timeout); };
   }, [draft, platform, profile.id, profileState, xhsRetry]);
 
-  function persist(nextDraft: ShareDraft, nextAsset: MockAsset) {
-    const saved = saveShareState({ draft: nextDraft, asset: nextAsset, platform }, scope);
+  function persist(nextDraft: ShareDraft, nextAsset: MockAsset, nextPlatform = platform) {
+    const saved = saveShareState({ draft: nextDraft, asset: nextAsset, platform: nextPlatform }, scope);
     setStorageNotice(saved ? "" : "浏览器未能保存草稿，请在离开前复制文案。");
   }
 
@@ -222,11 +237,16 @@ export default function App() {
     const id = ++generation.current;
     const controller = new AbortController();
     generationController.current = controller;
+    platformController.current?.abort();
+    platformOperation.current += 1;
+    setPlatformAdapting(false);
+    platformDrafts.current = {};
     setKeywordOpen(false);
     setStep("generating");
     setError("");
     setCopied(false);
     setMessage("");
+    setXhsHandoff(null);
     setXhsFlowState("ready");
     setLoadingIndex(0);
     const timer = window.setInterval(() => {
@@ -239,6 +259,7 @@ export default function App() {
       const cursor = draft ? assetCursor + 1 : 0;
       const nextAsset = selectAsset(generated, cursor, profile);
       setDraft(generated);
+      platformDrafts.current = { [platform]: generated };
       setAsset(nextAsset);
       setAssetCursor(cursor);
       persist(generated, nextAsset);
@@ -310,8 +331,98 @@ export default function App() {
     const next = selectAsset(draft, cursor, profile);
     setAssetCursor(cursor);
     setAsset(next);
+    setXhsHandoff(null);
+    setXhsFlowState("ready");
     setMessage("");
     persist(draft, next);
+  }
+
+  async function selectPublishPlatform(nextPlatform: SharePlatform) {
+    if (publishLock.current || platformAdapting || nextPlatform === platform) return;
+    const previousPlatform = platform;
+    const previousDraft = draft;
+    setPlatform(nextPlatform);
+    setXhsHandoff(null);
+    setXhsFlowState("ready");
+    setMessage("");
+    if (!draft) return;
+
+    const cached = platformDrafts.current[nextPlatform];
+    if (cached) {
+      draftRevision.current += 1;
+      setDraft(cached);
+      setCopied(false);
+      persist(cached, asset, nextPlatform);
+      return;
+    }
+
+    platformController.current?.abort();
+    const controller = new AbortController();
+    platformController.current = controller;
+    const id = ++platformOperation.current;
+    setPlatformAdapting(true);
+    try {
+      const adapted = await generateShareDraft({ ...context, platform: nextPlatform, profile, preferences, signal: controller.signal });
+      if (!mounted.current || controller.signal.aborted || platformOperation.current !== id) return;
+      platformDrafts.current[nextPlatform] = adapted;
+      draftRevision.current += 1;
+      setDraft(adapted);
+      setCopied(false);
+      setMessage(`已按${platformName(nextPlatform)}调整文案。`);
+      persist(adapted, asset, nextPlatform);
+    } catch (err) {
+      if (controller.signal.aborted || platformOperation.current !== id) return;
+      setPlatform(previousPlatform);
+      if (previousDraft) setDraft(previousDraft);
+      setMessage(err instanceof Error ? `${platformName(nextPlatform)}文案适配失败：${err.message}` : "平台文案适配失败，请重试");
+    } finally {
+      if (platformOperation.current === id) {
+        setPlatformAdapting(false);
+        platformController.current = undefined;
+      }
+    }
+  }
+
+  function openPreparedXhsMiniapp(handoff: XhsMiniappHandoff) {
+    if (publishLock.current) return;
+    const expiresAt = Date.parse(handoff.expiresAt);
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+      setXhsHandoff(null);
+      setXhsFlowState("ready");
+      void publish("recommended");
+      return;
+    }
+
+    publishLock.current = true;
+    awaitingReturn.current = false;
+    window.clearTimeout(publishTimer.current);
+    setPublishBusy(true);
+    setPublishMode("recommended");
+    lastPublishMode.current = "recommended";
+    const id = ++operation.current;
+    setXhsFlowState("opened");
+    setMessage("已请求打开小红书小程序；如果没有跳转，请确认使用手机访问后重试。");
+    try {
+      openXhsMiniapp(handoff.launchUrl);
+      trackShareClick(profile.id, profile.name, platform);
+    } catch (err) {
+      publishLock.current = false;
+      lastPublishMode.current = null;
+      setPublishBusy(false);
+      setPublishMode(null);
+      setXhsFlowState("fallback");
+      setMessage(err instanceof Error ? err.message : "小程序没有打开，请使用下方备用方式");
+      return;
+    }
+    publishTimer.current = window.setTimeout(() => {
+      if (!mounted.current || operation.current !== id) return;
+      if (document.hidden) return;
+      publishLock.current = false;
+      setPublishBusy(false);
+      setPublishMode(null);
+      setXhsFlowState("fallback");
+      setMessage("小程序可能没有打开。文案已保留，请选择下方备用方式继续发布。");
+    }, 2500);
   }
 
   async function publish(mode: PublishMode = "recommended") {
@@ -355,14 +466,15 @@ export default function App() {
           payload,
           signal: controller.signal,
         });
+        setXhsHandoff(handoff);
         result = {
           success: true,
           mode: "api",
           outcome: "requested",
-          message: "内容已交给小红书小程序，最终发布仍需你确认。",
+          message: "内容已准备好，请再点一次下方按钮打开小红书。",
         };
-        setXhsFlowState("opened");
-        openXhsMiniapp(handoff.launchUrl);
+        setXhsFlowState("prepared");
+        lastPublishMode.current = null;
       } else if (mode === "official" && xhs?.enabled) {
         if (!copied) throw new Error("文案尚未复制");
         if (Date.now() >= (xhs.validUntil || 0)) {
@@ -388,7 +500,7 @@ export default function App() {
       }
       if (!current()) return;
       setMessage(result.message || "");
-      if (result.success) trackShareClick(profile.id, profile.name, platform);
+      if (result.success && !(platform === "redbook" && mode === "recommended")) trackShareClick(profile.id, profile.name, platform);
     } catch (err) {
       if (current() && !(err instanceof DOMException && err.name === "AbortError")) {
         if (mode === "recommended") setXhsFlowState("ready");
@@ -408,25 +520,14 @@ export default function App() {
     }
   }
 
-  function restart() {
-    draftRevision.current += 1;
-    operation.current += 1;
-    publishController.current?.abort();
-    publishController.current = undefined;
-    awaitingReturn.current = false;
-    lastPublishMode.current = null;
-    window.clearTimeout(publishTimer.current);
-    publishLock.current = false;
-    setPublishBusy(false);
-    setPublishMode(null);
-    clearShareState(scope);
-    setDraft(null);
-    setAsset(assets[0]);
-    setAssetCursor(0);
-    setCopied(false);
-    setMessage("");
-    setXhsFlowState("ready");
-    setStep("intro");
+  async function copyAndOpenSelectedPlatform() {
+    if (!payload || publishLock.current || platformAdapting) return;
+    await copyDraft();
+    if (platform === "redbook" && xhsHandoff) {
+      openPreparedXhsMiniapp(xhsHandoff);
+      return;
+    }
+    await publish();
   }
 
   if (context.isAdmin) return <AdminDashboard />;
@@ -449,86 +550,79 @@ export default function App() {
   return (
     <main className="app-shell">
       <div className="phone-frame">
-        <header className="topbar"><div><strong>滔田 AI</strong><span className="product-subtitle">商家分享工作台</span></div>
+        <header className="topbar"><div><strong>AI 分享打卡工具</strong></div>
           <span className="source-pill">{getSourceLabel(context.source)}</span></header>
         {profileState !== "ready" ? (
           <section className="screen profile-status" role="status">
-            {profileState === "loading" ? <><Loader2 className="spin" size={28} /><h2>正在读取商家资料</h2></> : <>
+            {profileState === "loading" ? <><Loader2 className="spin" size={28} /><h2>正在加载活动信息</h2></> : <>
               <h2>商家资料暂不可用</h2><p>{profileError}</p>
               <button className="secondary-button" onClick={() => setProfileRetry(value => value + 1)}><RefreshCw size={18} />重新加载</button>
             </>}
           </section>
         ) : <>
-          {step === "intro" && <section className="screen intro-screen">
-            <div className="merchant-heading"><span className="eyebrow">{profile.industry}</span><h1>{profile.name}</h1><p>{profile.description}</p></div>
-            {assets[0].id !== "merchant-assets-empty" && <div className="merchant-gallery">
-              {assets.slice(0, 3).map(item => <img key={item.id} src={item.url} alt={item.title} />)}
-            </div>}
-            <div className="platform-panel platform-panel-home">
-              <h2 className="section-heading">发布平台</h2>
-              <div className="platform-toggle" role="group" aria-label="发布平台">{platforms.map(item =>
-                <button key={item.id} aria-pressed={platform === item.id} className={platform === item.id ? "active" : ""} onClick={() => setPlatform(item.id)}>
-                  <span className={`platform-logo ${item.id}`}>{item.logo}</span><strong>{item.label}</strong><span>{item.hint}</span>
-                  {platform === item.id && <Check className="platform-check" size={16} />}
-                </button>)}</div>
-            </div>
-            <div className="merchant-tags">{profile.sellingPoints.slice(0, 4).map(item => <span key={item}>{item}</span>)}</div>
-          </section>}
-          {step === "generating" && <section className="screen generating-screen">
-            <Loader2 className="spin" size={36} /><h2>正在准备分享草稿</h2>
+          {(step === "intro" || step === "generating") && <section className="screen generating-screen">
+            <Loader2 className="spin" size={36} /><h2>正在生成分享内容</h2>
             <p>{profile.name}</p><div className="progress-card">{progressSteps.map((item, index) =>
               <div className={`progress-row ${index <= loadingIndex ? "active" : ""}`} key={item}><span>{index < loadingIndex ? <Check size={15} /> : index + 1}</span>{item}</div>
             )}</div>
             {error && <div className="error-box" role="alert"><strong>生成未完成</strong><span>{error}</span>
               <button onClick={() => void handleGenerate()}><RefreshCw size={16} />重试</button></div>}
-            <button className="page-back-button" onClick={cancelGeneration}><ArrowLeft size={18} />{draft ? "返回草稿" : "返回"}</button>
+            {draft && <button className="page-back-button" onClick={cancelGeneration}><ArrowLeft size={18} />返回草稿</button>}
           </section>}
           {step === "result" && draft && <section className="screen result-screen">
-            <button className="page-back-button" onClick={restart}><ArrowLeft size={18} />重新选择</button>
+            {isAndroidDevice && <div className="browser-tip result-browser-tip">
+              <span className="browser-tip-icon"><Lightbulb size={24} /></span>
+              <span><strong>建议使用手机浏览器</strong><small>如果当前在微信里，请点右上角 ...，选择“在浏览器打开”，保存图片和跳转会更稳定。</small></span>
+              <ExternalLink size={28} aria-hidden="true" />
+            </div>}
             {mediaPreview}
-            <article className="draft-card"><span className="eyebrow">{draft.generationSource === "template" ? "模板草稿 · 非 AI 生成" : "分享草稿"}</span>
+            <article className="draft-card"><span className="eyebrow">{draft.generationSource === "template" ? "参考草稿 · 发布前按实际情况改一改" : "AI 起草 · 发布前核对信息"}</span>
               <h2>{draft.title}</h2><p>{draft.body}</p><div className="tag-list">{draft.tags.map(tag => <span key={tag}>#{tag}</span>)}</div>
               <div className="draft-meta"><span>{profile.name}</span><span>{platformName(platform)}</span></div>
             </article>
+            <div className="platform-panel result-platform-panel">
+              <h2 className="section-heading"><Sparkles size={16} />选择要发布的平台<Sparkles size={16} /></h2>
+              <div className="platform-toggle" role="group" aria-label="发布平台">{platforms.map(item =>
+                <button key={item.id} aria-pressed={platform === item.id} className={platform === item.id ? "active" : ""} disabled={publishBusy || platformAdapting} onClick={() => void selectPublishPlatform(item.id)}>
+                  <span className={`platform-logo ${item.id}`}>{item.logo}</span><strong>{item.label}</strong><span>{item.hint}</span>
+                  {platform === item.id && <span className="selected-badge"><Check size={13} /></span>}
+                </button>)}</div>
+              <p className={`platform-selection-hint${platformAdapting ? " adapting" : ""}`}>
+                {platformAdapting ? <><Loader2 className="spin" size={14} />正在为{platformName(platform)}优化文案...</> : <>已选择{platformName(platform)}。点击下方按钮，复制文案并打开{platformName(platform)}。</>}
+              </p>
+            </div>
             <div className="action-row">
               <button className="secondary-button" onClick={() => void copyDraft()}><Clipboard size={20} /><span>{copied ? "已复制文案" : "复制文案"}</span></button>
-              <button className="secondary-button" onClick={() => void handleGenerate()}><Wand2 size={20} /><span>重新生成</span></button>
+              <button className="secondary-button" onClick={() => void handleGenerate()}><Wand2 size={20} /><span>换一版文案</span></button>
             </div>
-          </section>}
-          {step === "publish" && draft && <section className="screen publish-screen">
-            <button className="page-back-button" disabled={publishBusy} onClick={() => setStep("result")}><ArrowLeft size={18} />返回草稿</button>
-            <div className="publish-hero"><h2>分享到{platformName(platform)}</h2><p>{draft.title}</p></div>
-            {mediaPreview}
             <div className="publish-controls">
-              <button className="secondary-button" disabled={publishBusy} onClick={() => void copyDraft()}><Clipboard size={20} />{copied ? "完整文案已复制" : "复制完整文案"}</button>
-              {platform === "redbook" && <section className="xhs-channel" aria-label="小红书发布状态">
+              {platform === "redbook" && xhsFlowState !== "ready" && <section className="xhs-channel" aria-label="小红书发布状态">
                 <div className="xhs-channel-heading">
                   <span className="xhs-channel-mark" aria-hidden="true">小</span>
-                  <span><strong>小红书小程序</strong><small>图文草稿交接</small></span>
+                  <span><strong>小红书小程序</strong><small>传送文案和图片</small></span>
                   <span className="xhs-channel-badge">推荐方式</span>
                 </div>
                 <div className="xhs-flow" role="status">
-                  <span className="complete"><CheckCircle2 size={18} /><span><strong>内容与图片</strong><small>已写入草稿</small></span></span>
-                  <span className={xhsFlowState === "connecting" ? "active" : ["opened", "returned"].includes(xhsFlowState) ? "complete" : ""}>
-                    <Smartphone size={18} /><span><strong>打开小程序</strong><small>{xhsFlowState === "connecting" ? "正在连接" : ["opened", "returned"].includes(xhsFlowState) ? "已请求打开" : "等待打开"}</small></span>
+                  <span className="complete"><CheckCircle2 size={18} /><span><strong>分享内容</strong><small>已准备好</small></span></span>
+                  <span className={["connecting", "prepared"].includes(xhsFlowState) ? "active" : ["opened", "returned"].includes(xhsFlowState) ? "complete" : ""}>
+                    <Smartphone size={18} /><span><strong>打开小程序</strong><small>{xhsFlowState === "connecting" ? "正在准备" : xhsFlowState === "prepared" ? "草稿已准备，待点击" : ["opened", "returned"].includes(xhsFlowState) ? "已请求打开" : "等待打开"}</small></span>
                   </span>
-                  <span className={["opened", "returned"].includes(xhsFlowState) ? "active" : ""}><Check size={18} /><span><strong>发布确认</strong><small>{xhsFlowState === "returned" ? "请核对结果" : xhsFlowState === "opened" ? "等待你确认" : "在小红书内完成"}</small></span></span>
+                  <span className={["opened", "fallback", "returned"].includes(xhsFlowState) ? "active" : ""}><Check size={18} /><span><strong>发布确认</strong><small>{xhsFlowState === "returned" ? "请核对结果" : xhsFlowState === "fallback" ? "请选择备用方式" : xhsFlowState === "opened" ? "等待你确认" : "在小红书内完成"}</small></span></span>
                 </div>
-                <p>文案和图片将交给小程序，最终内容及发布操作仍由你确认。</p>
+                <p>{xhsFlowState === "prepared"
+                  ? "内容已准备好。请再点一次下方按钮，打开小红书。"
+                  : xhsFlowState === "fallback"
+                    ? "没有成功进入小程序也没关系，文案和图片仍保留在本页。"
+                  : "系统会把文案和图片传到小程序，发布前请你再次确认。"}</p>
               </section>}
-              <button className="primary-button" disabled={publishBusy || (platform === "redbook" && mediaState !== "ready")}
-                onClick={() => void publish()}>
-                {publishBusy ? <Loader2 className="spin" size={20} /> : <Send size={20} />}
-                {platform !== "redbook" ? `打开${platformName(platform)}门店`
-                  : publishBusy ? (publishMode === "recommended" ? "正在连接小红书" : "正在处理分享")
-                    : ["opened", "returned"].includes(xhsFlowState) ? "重新打开小红书小程序" : "打开小红书小程序"}
-              </button>
-              {platform === "redbook" && <details className="fallback-panel">
-                <summary><span>其他发布方式</span><ChevronDown size={16} aria-hidden="true" /></summary>
+              {platform === "redbook" && <details className={`fallback-panel${xhsFlowState === "fallback" ? " urgent" : ""}`} open={xhsFlowState === "fallback"}>
+                <summary><span>{xhsFlowState === "fallback" ? "小程序没打开？请选择备用方式" : "更多打开方式"}</span><ChevronDown size={16} aria-hidden="true" /></summary>
+                {xhsFlowState === "fallback" && <p className="fallback-help">建议先点“打开小红书 App”。文案已复制，可直接粘贴；如需图片，请使用上方“保存”按钮单独保存。</p>}
                 <div className="fallback-actions">
+                  <button className="fallback-primary" disabled={publishBusy} onClick={() => void publish("manual")}><ExternalLink size={17} /><span>打开小红书 App</span></button>
+                  <button disabled={publishBusy} onClick={() => void copyDraft()}><Clipboard size={17} /><span>{copied ? "再次复制文案" : "复制备用文案"}</span></button>
+                  {typeof navigator.share === "function" && <button disabled={publishBusy || mediaState !== "ready"} onClick={() => void publish("native")}><Share2 size={17} /><span>打开系统分享</span></button>}
                   {xhs?.enabled && <button disabled={publishBusy || mediaState !== "ready" || !copied} onClick={() => void publish("official")}><Share2 size={17} /><span>网页官方分享</span></button>}
-                  <button disabled={publishBusy || mediaState !== "ready"} onClick={() => void publish("native")}><Share2 size={17} /><span>打开系统分享</span></button>
-                  <button disabled={publishBusy} onClick={() => void publish("manual")}><ExternalLink size={17} /><span>仅打开小红书</span></button>
                 </div>
                 {xhsError && <div className="xhs-channel-error">
                   <span>{xhsError}</span>
@@ -540,13 +634,16 @@ export default function App() {
           {(message || storageNotice) && <div className="status-area" role="status" aria-live="polite">
             {message && <p className="publish-message">{message}</p>}{storageNotice && <p className="storage-notice">{storageNotice}</p>}
           </div>}
-          {(step === "intro" || step === "result") && <footer className="bottom-cta">
-            {step === "intro" ? <div className="intro-cta-stack">
-              <button className="primary-button hero-start-button" onClick={() => context.keywordEntry ? setKeywordOpen(true) : void handleGenerate()}>
-                <Wand2 size={20} />{context.keywordEntry ? "选择分享重点" : "生成分享草稿"}<ChevronRight size={18} />
-              </button>
-              {context.keywordEntry && <button className="custom-keyword-button" onClick={() => void handleGenerate()}>直接生成</button>}
-            </div> : <button className="primary-button" onClick={() => { setMessage(""); setStep("publish"); }}><Send size={20} />准备分享到{platformName(platform)}<ChevronRight size={18} /></button>}
+          {step === "result" && <footer className="bottom-cta">
+            <button className="primary-button" disabled={platformAdapting || publishBusy || (platform === "redbook" && mediaState !== "ready")} onClick={() => void copyAndOpenSelectedPlatform()}>
+              {publishBusy ? <Loader2 className="spin" size={20} /> : <Send size={20} />}
+              {platformAdapting ? `正在优化${platformName(platform)}文案`
+                : platform !== "redbook" ? `复制文案并打开${platformName(platform)}`
+                : publishBusy ? (xhsFlowState === "connecting" ? "正在准备小红书草稿" : "正在打开小红书")
+                  : xhsFlowState === "prepared" ? "文案已复制，点击打开小红书"
+                  : ["opened", "returned"].includes(xhsFlowState) ? "复制文案并重新打开小红书" : "复制文案并打开小红书"}
+              <ChevronRight size={18} />
+            </button>
           </footer>}
         </>}
       </div>

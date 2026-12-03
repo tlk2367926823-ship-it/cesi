@@ -2,9 +2,12 @@ import {
   BarChart3,
   Building2,
   CalendarDays,
+  CheckCircle2,
+  CircleAlert,
   Copy,
   Download,
   ExternalLink,
+  LayoutDashboard,
   LogOut,
   Plus,
   QrCode,
@@ -20,7 +23,7 @@ import {
 } from "lucide-react";
 import { QRCodeCanvas } from "qrcode.react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AdminLogin } from "./AdminLogin";
+import { AdminLogin, AdminPasswordReset } from "./AdminLogin";
 import { apiUrl } from "./api";
 import { fetchAdminStats, getAdminStats, localDateKey, resetAdminStats, type AdminStatsSnapshot, type MerchantStats } from "./analytics";
 import { getMerchantActivityUrl, type MerchantLinkSource } from "./entryLinks";
@@ -32,6 +35,8 @@ const MERCHANTS_ENDPOINT = "/.netlify/functions/merchants";
 const MERCHANT_ASSET_BUCKET = "merchant-assets";
 
 const todayKey = localDateKey;
+
+type AdminSection = "overview" | "entry" | "profile" | "merchants";
 
 function formatTime(value: string) {
   if (!Number.isFinite(Date.parse(value))) return "暂无更新时间";
@@ -71,6 +76,7 @@ function textToList(value: string) {
 export function AdminDashboard() {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
+  const [passwordRecovery, setPasswordRecovery] = useState(() => new URLSearchParams(window.location.search).get("reset") === "1");
   const [snapshot, setSnapshot] = useState<AdminStatsSnapshot | null>(null);
   const [selectedMerchantId, setSelectedMerchantId] = useState("");
   const [selectedDate, setSelectedDate] = useState(todayKey());
@@ -78,7 +84,8 @@ export function AdminDashboard() {
   const [statsError, setStatsError] = useState("");
   const [copiedMerchantId, setCopiedMerchantId] = useState("");
   const [deletingMerchantId, setDeletingMerchantId] = useState("");
-  const [entryMode, setEntryMode] = useState<"quick" | "guided">("quick");
+  const [activeSection, setActiveSection] = useState<AdminSection>("overview");
+  const [showCreateMerchant, setShowCreateMerchant] = useState(false);
 
   const [merchantName, setMerchantName] = useState("");
   const [merchantIndustry, setMerchantIndustry] = useState("餐饮门店");
@@ -121,15 +128,15 @@ export function AdminDashboard() {
   );
   const entryLinks = useMemo(() => {
     if (!selectedMerchant) return null;
-    const qrSource: MerchantLinkSource = entryMode === "quick" ? "quickQrcode" : "qrcode";
-    const nfcSource: MerchantLinkSource = entryMode === "quick" ? "quickNfc" : "nfc";
+    const qrSource: MerchantLinkSource = "quickQrcode";
+    const nfcSource: MerchantLinkSource = "quickNfc";
     return {
       qrSource,
       nfcSource,
       qr: getMerchantActivityUrl(selectedMerchant, qrSource),
       nfc: getMerchantActivityUrl(selectedMerchant, nfcSource),
     };
-  }, [entryMode, selectedMerchant]);
+  }, [selectedMerchant]);
   const activeMerchantId = useRef(selectedMerchant?.merchantId);
   activeMerchantId.current = selectedMerchant?.merchantId;
 
@@ -159,7 +166,8 @@ export function AdminDashboard() {
     void loadSession().catch(() => undefined);
 
     if (!supabase) return undefined;
-    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === "PASSWORD_RECOVERY") setPasswordRecovery(true);
       setSession(nextSession);
     });
 
@@ -291,7 +299,7 @@ export function AdminDashboard() {
     if (!canvas || !selectedMerchant) return;
     const safeName = selectedMerchant.merchantName.replace(/[\\/:*?"<>|]/g, "-");
     const link = document.createElement("a");
-    link.download = `${safeName}-${entryMode === "quick" ? "快速入口" : "关键词入口"}-二维码.png`;
+    link.download = `${safeName}-顾客入口二维码.png`;
     link.href = canvas.toDataURL("image/png");
     link.click();
   }
@@ -367,7 +375,11 @@ export function AdminDashboard() {
       setMerchantAccountEmail("");
       setMerchantAccountPassword(generateMerchantPassword());
       await loadStats(selectedDate);
-      if (result.merchant?.id) setSelectedMerchantId(result.merchant.id);
+      if (result.merchant?.id) {
+        setSelectedMerchantId(result.merchant.id);
+        setShowCreateMerchant(false);
+        setActiveSection("profile");
+      }
     } catch {
       setCreateMessage("新增商家接口暂不可用，请检查 Netlify Functions。");
     } finally {
@@ -536,6 +548,10 @@ export function AdminDashboard() {
     return <AdminLogin onLogin={() => undefined} />;
   }
 
+  if (passwordRecovery) {
+    return <AdminPasswordReset />;
+  }
+
   if (!snapshot) {
     return (
       <main className="admin-shell">
@@ -554,21 +570,38 @@ export function AdminDashboard() {
   }
 
   const statCards = selectedMerchant ? [
-    { label: "今日进入产品人数", value: selectedMerchant.todayEntries, icon: CalendarDays },
-    { label: "累计进入产品人数", value: selectedMerchant.totalEntries, icon: Users },
-    { label: "小红书分享次数", value: selectedMerchant.redbookShares, icon: Send },
-    { label: "美团分享次数", value: selectedMerchant.meituanShares, icon: BarChart3 },
-    { label: "大众点评分享次数", value: selectedMerchant.dianpingShares, icon: Building2 },
+    { label: "今日访问", value: selectedMerchant.todayEntries, icon: CalendarDays },
+    { label: "累计访问", value: selectedMerchant.totalEntries, icon: Users },
+    { label: "小红书跳转", value: selectedMerchant.redbookShares, icon: Send },
+    { label: "美团跳转", value: selectedMerchant.meituanShares, icon: BarChart3 },
+    { label: "大众点评跳转", value: selectedMerchant.dianpingShares, icon: Building2 },
   ] : [];
+
+  const configurationItems = profileForm && profileForm.id === selectedMerchant?.merchantId ? [
+    { label: "商家介绍", ready: Boolean(profileForm.description?.trim()) },
+    { label: "核心卖点", ready: textToList(profileSellingPoints).length > 0 },
+    { label: "图片素材", ready: textToList(profileImages).length > 0 },
+    { label: "小红书配置", ready: Boolean(profileForm.xiaohongshuUrl?.trim()) },
+    { label: "美团链接", ready: Boolean(profileForm.meituanUrl?.trim()) },
+    { label: "大众点评链接", ready: Boolean(profileForm.dianpingUrl?.trim()) },
+  ] : [];
+  const configuredCount = configurationItems.filter((item) => item.ready).length;
+  const configurationReady = configurationItems.length > 0 && configuredCount === configurationItems.length;
+  const navigation = [
+    { id: "overview" as const, label: "数据总览", icon: LayoutDashboard },
+    { id: "entry" as const, label: "活动入口", icon: QrCode },
+    { id: "profile" as const, label: "商家资料", icon: Settings2 },
+    ...(isAdminViewer ? [{ id: "merchants" as const, label: "商家管理", icon: Store }] : []),
+  ];
 
   return (
     <main className="admin-shell">
       <section className="admin-card">
         <div className="admin-header">
           <div>
-            <span>{isAdminViewer ? "平台管理员后台" : "商家后台"} · 第一版</span>
-            <h1>产品使用情况</h1>
-            <p>查看真实进入人数、平台分享流程点击次数，并为每个商家生成专属 NFC / 二维码活动链接。</p>
+            <span>{isAdminViewer ? "平台运营中心" : "商家工作台"}</span>
+            <h1>滔田 AI 商家后台</h1>
+            <p>管理活动入口、商家资料和平台跳转数据，完成配置后即可投放二维码与 NFC 标签。</p>
           </div>
           <div className="admin-actions">
             <button onClick={refresh} disabled={loading || savingProfile || uploadingImage}>
@@ -599,7 +632,39 @@ export function AdminDashboard() {
           <em>{isAdminViewer ? "管理员：可查看全部商家" : "商家账号：仅查看自己的数据"}</em>
         </div>
 
-        {isAdminViewer && (
+        <nav className="admin-navigation" aria-label="后台功能">
+          {navigation.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={activeSection === item.id ? "is-active" : ""}
+                aria-current={activeSection === item.id ? "page" : undefined}
+                onClick={() => setActiveSection(item.id)}
+              >
+                <Icon size={18} />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {isAdminViewer && activeSection === "merchants" && (
+          <div className="admin-workspace-heading">
+            <div>
+              <span>商家管理</span>
+              <h2>管理商家与登录账号</h2>
+              <p>创建商家后，再进入“商家资料”完成内容和平台链接配置。</p>
+            </div>
+            <button type="button" onClick={() => setShowCreateMerchant((current) => !current)}>
+              <Plus size={17} />
+              {showCreateMerchant ? "收起表单" : "新增商家"}
+            </button>
+          </div>
+        )}
+
+        {isAdminViewer && activeSection === "merchants" && showCreateMerchant && (
           <form className="admin-create-merchant" onSubmit={createMerchant}>
             <div className="admin-create-title">
               <Store size={20} />
@@ -672,11 +737,11 @@ export function AdminDashboard() {
           </form>
         )}
 
-        <div className="admin-toolbar">
-          <label>
+        {activeSection !== "merchants" && <div className="admin-toolbar">
+          {activeSection === "overview" && <label>
             <span>选择日期</span>
             <input type="date" value={snapshot.source === "local" ? snapshot.date : selectedDate} onChange={(event) => setSelectedDate(event.target.value)} disabled={snapshot.source === "local"} />
-          </label>
+          </label>}
           <label>
             <span>选择商家</span>
             <select value={selectedMerchant?.merchantId || ""} onChange={(event) => setSelectedMerchantId(event.target.value)} disabled={!selectedMerchant || loading}>
@@ -690,6 +755,15 @@ export function AdminDashboard() {
           <div className="admin-updated">
             <strong>{snapshot.source === "cloud" ? statsError ? "云端数据未更新" : "云端真实数据" : "本地演示数据"}</strong>
             <span>统计日期：{snapshot.date} · 最近更新：{formatTime(selectedMerchant?.updatedAt || snapshot.generatedAt)}</span>
+          </div>
+        </div>}
+
+        {activeSection === "overview" && <>
+        <div className="admin-workspace-heading admin-workspace-heading-compact">
+          <div>
+            <span>数据总览</span>
+            <h2>{selectedMerchant?.merchantName || "商家经营数据"}</h2>
+            <p>访问数据用于判断活动触达，平台跳转代表顾客点击了对应发布入口。</p>
           </div>
         </div>
 
@@ -717,26 +791,54 @@ export function AdminDashboard() {
             <strong>{selectedMerchant.merchantName}</strong>
           </div>
           <div>
-            <span>平台分享合计</span>
+            <span>平台跳转合计</span>
             <strong>{getTotalShares(selectedMerchant)}</strong>
           </div>
           <div>
-            <span>商家 ID</span>
-            <strong>{selectedMerchant.merchantId}</strong>
+            <span>投放状态</span>
+            <strong>{configurationReady ? "可以投放" : configurationItems.length ? `待补充 ${configurationItems.length - configuredCount} 项` : "正在检查"}</strong>
           </div>
         </div>
+
+        <section className={`admin-readiness ${configurationReady ? "is-ready" : ""}`}>
+          <div className="admin-readiness-heading">
+            <div className="admin-readiness-icon">
+              {configurationReady ? <CheckCircle2 size={22} /> : <CircleAlert size={22} />}
+            </div>
+            <div>
+              <strong>{configurationReady ? "商家资料完整，可以开始投放" : "投放前还需要完善商家资料"}</strong>
+              <span>{configurationItems.length ? `已完成 ${configuredCount}/${configurationItems.length} 项配置` : "正在读取当前商家配置"}</span>
+            </div>
+            <button type="button" onClick={() => setActiveSection("profile")}>去完善资料</button>
+          </div>
+          <div className="admin-readiness-list">
+            {configurationItems.map((item) => (
+              <div className={item.ready ? "is-ready" : ""} key={item.label}>
+                {item.ready ? <CheckCircle2 size={16} /> : <CircleAlert size={16} />}
+                <span>{item.label}</span>
+                <em>{item.ready ? "已完成" : "待补充"}</em>
+              </div>
+            ))}
+          </div>
+        </section>
 
         <div className="admin-product-note">
-          <strong>产品数据口径</strong>
-          <span>当前统计的是用户进入页面和点击发布流程的次数，不等于平台内最终发布成功次数。</span>
-          <span>NFC / 二维码可分别生成“有关键词”和“快速生成”两种入口，用于不同试用场景。</span>
+          <strong>数据说明</strong>
+          <span>“访问”统计顾客打开活动页的次数；“平台跳转”统计顾客点击前往平台的次数。</span>
+          <span>平台跳转不等于最终发布成功，实际发布结果仍以小红书、美团或大众点评内的状态为准。</span>
         </div>
+        </>}
+        </>}
 
+        {activeSection === "profile" && selectedMerchant && <>
         <div className="admin-section-title">
           <div>
-            <strong>商家资料配置</strong>
-            <span>这些内容会用于前端页面、AI 文案生成、图片展示和平台跳转。</span>
+            <strong>商家资料</strong>
+            <span>这些内容决定顾客看到的图片、生成的文案以及最终跳转的平台链接。</span>
           </div>
+          <span className={`admin-status-badge ${configurationReady ? "is-ready" : ""}`}>
+            {configurationReady ? "可以投放" : `${configuredCount}/${configurationItems.length || 6} 项已完成`}
+          </span>
         </div>
 
         <form className="admin-profile-form" onSubmit={updateProfile}>
@@ -917,26 +1019,18 @@ export function AdminDashboard() {
         </form>
         </>}
 
-        {selectedMerchant && entryLinks && snapshot.source === "cloud" && (
+        {activeSection === "entry" && selectedMerchant && entryLinks && snapshot.source === "cloud" && (
           <section className="admin-entry-builder" aria-labelledby="admin-entry-title">
             <div className="admin-entry-heading">
               <div>
-                <strong id="admin-entry-title">碰一碰 / 扫一扫入口</strong>
-                <span>当前商家：{selectedMerchant.merchantName}。两种入口进入同一活动流程，后台会区分来源。</span>
-              </div>
-              <div className="admin-entry-mode" role="group" aria-label="入口模式">
-                <button type="button" className={entryMode === "quick" ? "is-active" : ""} aria-pressed={entryMode === "quick"} onClick={() => setEntryMode("quick")}>
-                  直接生成
-                </button>
-                <button type="button" className={entryMode === "guided" ? "is-active" : ""} aria-pressed={entryMode === "guided"} onClick={() => setEntryMode("guided")}>
-                  先选关键词
-                </button>
+                <strong id="admin-entry-title">顾客活动入口</strong>
+                <span>当前商家：{selectedMerchant.merchantName}。二维码和 NFC 都会直接进入生成内容页面，后台仍会区分入口来源。</span>
               </div>
             </div>
 
             <div className="admin-entry-workspace">
               <div className="admin-entry-qr-column">
-                <div className="admin-entry-label"><QrCode size={17} />微信扫一扫</div>
+                <div className="admin-entry-label"><QrCode size={17} />顾客扫一扫</div>
                 <div className="admin-entry-qr" ref={qrPreviewRef}>
                   <QRCodeCanvas
                     value={entryLinks.qr}
@@ -948,7 +1042,7 @@ export function AdminDashboard() {
                     title={`${selectedMerchant.merchantName}扫码入口`}
                   />
                 </div>
-                <p>{entryMode === "quick" ? "顾客扫码后可直接生成内容。" : "顾客扫码后先选择关键词。"}</p>
+                <p>下载后可直接印刷或放进门店物料，顾客扫码即可开始生成内容。</p>
                 <div className="admin-entry-actions">
                   <button type="button" onClick={downloadEntryQrCode}><Download size={15} />下载二维码</button>
                   <button type="button" onClick={() => copyMerchantLink(selectedMerchant, entryLinks.qrSource)}><Copy size={15} />{copiedMerchantId === `${selectedMerchant.merchantId}-${entryLinks.qrSource}` ? "已复制" : "复制链接"}</button>
@@ -960,7 +1054,7 @@ export function AdminDashboard() {
                 <div className="admin-entry-label"><Radio size={17} />NFC 碰一碰</div>
                 <div className="admin-entry-nfc-mark" aria-hidden="true"><Radio size={54} /></div>
                 <h3>把下方网址写入 NFC 标签</h3>
-                <p>{entryMode === "quick" ? "顾客碰一碰后直接进入快速生成流程。" : "顾客碰一碰后先选择关键词。"}</p>
+                <p>将这个链接写入 NFC 标签，顾客碰一碰即可进入同一活动流程。</p>
                 <code>{entryLinks.nfc}</code>
                 <div className="admin-entry-actions">
                   <button type="button" onClick={() => copyMerchantLink(selectedMerchant, entryLinks.nfcSource)}><Copy size={15} />{copiedMerchantId === `${selectedMerchant.merchantId}-${entryLinks.nfcSource}` ? "已复制" : "复制 NFC 链接"}</button>
@@ -971,96 +1065,73 @@ export function AdminDashboard() {
           </section>
         )}
 
-        <div className="admin-section-title">
-          <div>
-            <strong>商家列表</strong>
-            <span>{isAdminViewer ? "管理员可复制每个商家的专属活动链接" : "这是当前商家的专属活动链接"}</span>
-          </div>
-        </div>
+        {activeSection === "entry" && snapshot.source !== "cloud" && (
+          <div className="admin-empty">本地演示模式不生成真实二维码，请连接云端数据后再管理活动入口。</div>
+        )}
 
-        <div className="admin-table-wrap">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>商家</th>
-                <th>今日进入</th>
-                <th>累计进入</th>
-                <th>小红书</th>
-                <th>美团</th>
-                <th>大众点评</th>
-                <th>专属活动链接</th>
-                {isAdminViewer && <th>{"\u7ba1\u7406"}</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {snapshot.merchants.map((merchant) => {
-                const nfcLink = getMerchantActivityUrl(merchant, "nfc");
-                const quickNfcLink = getMerchantActivityUrl(merchant, "quickNfc");
-                const qrLink = getMerchantActivityUrl(merchant, "qrcode");
-                const quickQrLink = getMerchantActivityUrl(merchant, "quickQrcode");
-                return (
-                  <tr key={merchant.merchantId}>
-                    <td>{merchant.merchantName}</td>
-                    <td>{merchant.todayEntries}</td>
-                    <td>{merchant.totalEntries}</td>
-                    <td>{merchant.redbookShares}</td>
-                    <td>{merchant.meituanShares}</td>
-                    <td>{merchant.dianpingShares}</td>
-                    <td>
-                      <div className="admin-link-actions">
-                        <button type="button" onClick={() => copyMerchantLink(merchant, "qrcode")}>
-                          <Copy size={14} />
-                          {copiedMerchantId === `${merchant.merchantId}-qrcode` ? "已复制" : "有关键词二维码"}
-                        </button>
-                        <button type="button" onClick={() => copyMerchantLink(merchant, "quickQrcode")}>
-                          <Copy size={14} />
-                          {copiedMerchantId === `${merchant.merchantId}-quickQrcode` ? "\u5df2\u590d\u5236" : "\u65e0\u5173\u952e\u8bcd\u4e8c\u7ef4\u7801"}
-                        </button>
-                        <button onClick={() => copyMerchantLink(merchant, "nfc")}>
-                          <Copy size={14} />
-                          {copiedMerchantId === `${merchant.merchantId}-nfc` ? "已复制" : "NFC链接"}
-                        </button>
-                        <button onClick={() => copyMerchantLink(merchant, "quickNfc")}>
-                          <Copy size={14} />
-                          {copiedMerchantId === `${merchant.merchantId}-quickNfc` ? "已复制" : "无关键词NFC"}
-                        </button>
-                        <a href={nfcLink} target="_blank" rel="noreferrer">
-                          <ExternalLink size={14} />
-                          打开NFC
-                        </a>
-                        <a href={quickNfcLink} target="_blank" rel="noreferrer">
-                          <ExternalLink size={14} />
-                          打开无关键词NFC
-                        </a>
-                        <a href={qrLink} target="_blank" rel="noreferrer">
-                          <ExternalLink size={14} />
-                          打开有关键词
-                        </a>
-                        <a href={quickQrLink} target="_blank" rel="noreferrer">
-                          <ExternalLink size={14} />
-                          {"\u6253\u5f00\u65e0\u5173\u952e\u8bcd"}
-                        </a>
-                      </div>
-                    </td>
-                    {isAdminViewer && (
-                      <td>
-                        <button
-                          type="button"
-                          className="admin-delete-merchant"
-                          disabled={deletingMerchantId === merchant.merchantId || !canManage}
-                          onClick={() => deleteMerchant(merchant)}
-                        >
-                          <Trash2 size={14} />
-                          {deletingMerchantId === merchant.merchantId ? "停用中" : "停用"}
-                        </button>
-                      </td>
-                    )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        {activeSection === "merchants" && isAdminViewer && <>
+          {createdAccount && (
+            <section className="admin-account-result" role="status">
+              <div>
+                <strong>{createdAccount.merchantName} 已创建</strong>
+                <span>登录账号：{createdAccount.email}</span>
+                <span>初始密码：{createdAccount.password}</span>
+              </div>
+              <button type="button" onClick={copyCreatedAccount}><Copy size={16} />复制账号信息</button>
+              <button type="button" className="admin-account-dismiss" onClick={() => setCreatedAccount(null)}>关闭</button>
+            </section>
+          )}
+
+          <div className="admin-section-title">
+            <div>
+              <strong>商家列表</strong>
+              <span>每个商家只保留一个顾客入口，选择“查看资料”可继续完善投放配置。</span>
+            </div>
+          </div>
+
+          <div className="admin-merchant-list">
+            {snapshot.merchants.map((merchant) => {
+              const customerLink = getMerchantActivityUrl(merchant, "quickQrcode");
+              const isSelected = merchant.merchantId === selectedMerchant?.merchantId;
+              return (
+                <article className={`admin-merchant-row ${isSelected ? "is-selected" : ""}`} key={merchant.merchantId}>
+                  <div className="admin-merchant-identity">
+                    <div><Store size={20} /></div>
+                    <span>
+                      <strong>{merchant.merchantName}</strong>
+                      <em>{merchant.merchantId}</em>
+                    </span>
+                  </div>
+                  <div className="admin-merchant-metrics">
+                    <span><em>今日访问</em><strong>{merchant.todayEntries}</strong></span>
+                    <span><em>累计访问</em><strong>{merchant.totalEntries}</strong></span>
+                    <span><em>平台跳转</em><strong>{getTotalShares(merchant)}</strong></span>
+                  </div>
+                  <div className="admin-merchant-actions">
+                    <button type="button" onClick={() => {
+                      setSelectedMerchantId(merchant.merchantId);
+                      setActiveSection("profile");
+                    }}><Settings2 size={15} />查看资料</button>
+                    <button type="button" onClick={() => copyMerchantLink(merchant, "quickQrcode")}>
+                      <Copy size={15} />
+                      {copiedMerchantId === `${merchant.merchantId}-quickQrcode` ? "已复制" : "复制顾客入口"}
+                    </button>
+                    <a href={customerLink} target="_blank" rel="noreferrer"><ExternalLink size={15} />打开测试</a>
+                    <button
+                      type="button"
+                      className="admin-delete-merchant"
+                      disabled={deletingMerchantId === merchant.merchantId || !canManage}
+                      onClick={() => deleteMerchant(merchant)}
+                    >
+                      <Trash2 size={15} />
+                      {deletingMerchantId === merchant.merchantId ? "停用中" : "停用"}
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </>}
       </section>
     </main>
   );

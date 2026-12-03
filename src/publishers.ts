@@ -8,6 +8,18 @@ function isMobile() {
   return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 }
 
+function isAndroid() {
+  return /Android/i.test(navigator.userAgent);
+}
+
+function getXhsAppUrl(target: "album" | "note" | "home") {
+  const path = target === "home" ? "home" : target === "note" ? "post_note/" : "post/";
+  if (!isAndroid()) return `xhsdiscover://${path}`;
+  const intentPath = path.replace(/\/$/, "");
+  const fallback = encodeURIComponent("https://www.xiaohongshu.com/explore");
+  return `intent://${intentPath}#Intent;scheme=xhsdiscover;package=com.xingin.xhs;S.browser_fallback_url=${fallback};end`;
+}
+
 export function isShareCancelled(error: unknown) {
   return error instanceof Error && error.name === "AbortError";
 }
@@ -157,8 +169,7 @@ export class DeeplinkPublisher implements Publisher {
     if (!isMobile()) {
       return { success: false, mode: "deeplink", outcome: "failed", message: "请在手机浏览器中打开小红书" };
     }
-    const path = this.target === "home" ? "home" : this.target === "note" ? "post_note/" : "post/";
-    window.location.href = `xhsdiscover://${path}`;
+    window.location.href = getXhsAppUrl(this.target);
     return {
       success: true, mode: "deeplink", outcome: "requested",
       message: "已请求打开小红书，尚未确认进入发布页或完成发布",

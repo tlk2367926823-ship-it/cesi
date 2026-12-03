@@ -5,6 +5,10 @@ const MAX_METADATA_BYTES = 4 * 1024;
 const EVENT_TYPES = new Set(["page_view", "share_click"]);
 const PLATFORMS = new Set(["redbook", "meituan", "dianping"]);
 
+export const config = {
+  rateLimit: { windowLimit: 120, windowSize: 60, aggregateBy: ["ip", "domain"] },
+};
+
 function jsonResponse(statusCode, body) {
   return new Response(JSON.stringify(body), {
     status: statusCode,
@@ -13,6 +17,8 @@ function jsonResponse(statusCode, body) {
       "access-control-allow-origin": "*",
       "access-control-allow-methods": "POST,OPTIONS",
       "access-control-allow-headers": "content-type",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
     },
   });
 }

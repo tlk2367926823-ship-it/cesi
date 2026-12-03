@@ -3,62 +3,18 @@
     <view class="topbar">
       <view>
         <text class="eyebrow">深圳汇职驾校</text>
-        <text class="title">{{ activityConfig.activityName }}</text>
+        <text class="title">AI 分享打卡工具</text>
       </view>
       <view class="source-pill">{{ getSourceLabel(campaign.source) }}</view>
-    </view>
-
-    <!-- Intro -->
-    <view v-if="step === 'intro'" class="screen intro-screen">
-      <view class="hero-media">
-        <image src="/static/mock-assets/activity-poster.svg" mode="aspectFill" />
-        <view class="hero-badge">
-          <text>✨</text>
-          <text>AI 辅助整理</text>
-        </view>
-      </view>
-
-      <view class="hero-copy">
-        <text class="hero-title">{{ activityConfig.heroTitle }}</text>
-        <text class="hero-desc">{{ activityConfig.heroDescription }}</text>
-      </view>
-
-      <view class="benefit-grid">
-        <view>
-          <text class="benefit-title">扫码进</text>
-          <text class="benefit-desc">直接进入活动</text>
-        </view>
-        <view>
-          <text class="benefit-title">准备素材</text>
-          <text class="benefit-desc">图片与记录结构</text>
-        </view>
-        <view>
-          <text class="benefit-title">自主确认</text>
-          <text class="benefit-desc">决定是否发布</text>
-        </view>
-      </view>
-
-      <view class="info-panel">
-        <text class="panel-title">参与流程</text>
-        <view v-for="(item, index) in activityConfig.steps" :key="item" class="info-row">
-          <text class="info-num">{{ index + 1 }}</text>
-          <text>{{ item }}</text>
-        </view>
-      </view>
-
-      <view class="rule-panel">
-        <text class="panel-title">使用说明</text>
-        <text v-for="item in activityConfig.rules" :key="item" class="rule-item">{{ item }}</text>
-      </view>
     </view>
 
     <!-- Generating -->
     <view v-if="step === 'generating'" class="screen generating-screen">
       <view class="orbital-loader">
-        <text class="loader-icon">⏳</text>
+        <text class="loader-icon">AI</text>
       </view>
-      <text class="gen-title">正在准备记录表单</text>
-      <text class="gen-desc">系统正在准备真实记录字段和现场素材，请稍候。</text>
+      <text class="gen-title">正在准备分享内容</text>
+      <text class="gen-desc">图片和参考文案正在加载，马上就好。</text>
 
       <view class="progress-card">
         <view v-for="(item, index) in progressSteps" :key="item" :class="['progress-row', index <= loadingIndex ? 'active' : '']">
@@ -70,29 +26,44 @@
       <view v-if="error" class="error-box">
         <text class="error-title">加载遇到问题</text>
         <text class="error-msg">{{ error }}</text>
-        <button class="error-btn" @click="handleGenerate">重新加载</button>
+        <button class="error-btn" @click="retryCurrentLoad">重新加载</button>
       </view>
     </view>
 
-    <!-- Result -->
+    <!-- The complete review and publishing flow stays on one page. -->
     <view v-if="step === 'result' && draft" class="screen result-screen">
+      <view class="result-heading">
+        <text class="result-kicker">分享内容已准备好</text>
+        <text class="result-title">核对一下，就可以发布</text>
+        <text class="result-desc">图片可单独保存；发布前请按你的真实体验修改文案。</text>
+      </view>
+
       <view class="preview-card">
         <image :src="asset.url" mode="aspectFill" />
         <view class="asset-caption">
           <text>{{ asset.title }}</text>
           <view class="asset-actions">
-            <button class="asset-btn" @click="downloadCurrentAsset">✨ 保存图片</button>
-            <button class="asset-btn" @click="switchAsset">🔄 换一组</button>
+            <button class="asset-btn" @click="downloadCurrentAsset">保存图片</button>
+            <button class="asset-btn asset-btn-muted" @click="switchAsset">换一张</button>
           </view>
         </view>
       </view>
 
       <view class="draft-card">
-        <view class="ai-disclosure"><text>AI 辅助内容</text><text>发布前需由本人核对</text></view>
-        <text class="field-label">标题</text>
-        <input class="draft-title-input" :value="draft.title" maxlength="20" placeholder="请填写真实标题" @input="updateDraftTitle" />
-        <text class="field-label">正文</text>
-        <textarea class="draft-body-input" :value="draft.body" maxlength="1000" auto-height placeholder="请根据本人真实经历填写" @input="updateDraftBody" />
+        <view class="ai-disclosure">
+          <view><text>参考文案 · 请结合真实体验修改</text><text class="ai-label">AI 辅助</text></view>
+          <button class="edit-draft-button" @click="toggleDraftEditing">{{ editingDraft ? '完成修改' : '修改文案' }}</button>
+        </view>
+        <template v-if="editingDraft">
+          <text class="field-label">分享标题</text>
+          <input class="draft-title-input" :value="draft.title" maxlength="20" placeholder="请填写真实标题" @input="updateDraftTitle" />
+          <text class="field-label">分享正文</text>
+          <textarea class="draft-body-input" :value="draft.body" maxlength="1000" auto-height placeholder="说说你的真实体验" @input="updateDraftBody" />
+        </template>
+        <view v-else class="draft-preview">
+          <text class="draft-preview-title">{{ draft.title }}</text>
+          <text class="draft-preview-body">{{ draft.body }}</text>
+        </view>
         <view class="tag-list">
           <text v-for="tag in draft.tags" :key="tag" class="tag-item">#{{ tag }}</text>
         </view>
@@ -103,125 +74,83 @@
         <checkbox-group class="content-confirmation" @change="handleContentConfirmation">
           <label class="confirmation-label">
             <checkbox value="confirmed" :checked="contentConfirmed" color="#167454" />
-            <text>我确认内容基于本人真实经历，不含虚假、夸大或承诺性表述。</text>
+            <text>我已核对以上内容，确认符合我的真实体验。</text>
           </label>
         </checkbox-group>
       </view>
 
       <view class="action-row">
         <button class="secondary-button" @click="copyDraft">
-          <text>📋</text>
-          <text>{{ copied ? '已复制' : '复制文案' }}</text>
+          <text>{{ copied ? '已复制文案' : '复制文案' }}</text>
         </button>
         <button class="secondary-button" @click="handleGenerate">
-          <text>🪄</text>
-          <text>重新填写</text>
+          <text>换一版文案</text>
         </button>
       </view>
-    </view>
 
-    <!-- Publish -->
-    <view v-if="step === 'publish' && draft" class="screen publish-screen">
-      <view class="publish-hero">
-        <text class="publish-icon">📤</text>
-        <text class="publish-hero-title">分享到小红书</text>
-        <!-- #ifdef H5 -->
-          <text class="publish-hero-desc">文案已自动复制，选择一种方式打开小红书 App 粘贴发布。</text>
-        <!-- #endif -->
-        <!-- #ifdef MP-WEIXIN -->
-        <text class="publish-hero-desc">文案已复制到剪贴板，图片已保存到相册。请打开小红书 App 手动发布。</text>
-        <!-- #endif -->
-      </view>
-
-      <view class="publish-steps">
-        <!-- #ifdef H5 -->
-        <button class="recommended-step" @click="recommendedPublish">
-          <text>📲</text>
-          <text>系统分享到小红书（推荐）</text>
-          <text>›</text>
-        </button>
-        <button @click="openRedbook">
-          <text>📤</text>
-          <text>打开小红书 App 发布入口</text>
-          <text>›</text>
-        </button>
-        <button @click="openTextNoteFallback">
-          <text>📋</text>
-          <text>打开文字发布界面（仅文案）</text>
-          <text>›</text>
-        </button>
-        <!-- #endif -->
-        <!-- #ifdef MP-WEIXIN -->
-        <button class="recommended-step" @click="copyDraft">
-          <text>📋</text>
-          <text>{{ copied ? '文案已复制' : '复制小红书文案' }}</text>
-          <text>›</text>
-        </button>
-        <button class="recommended-step" @click="saveImageToAlbum">
-          <text>🖼️</text>
-          <text>保存图片到相册</text>
-          <text>›</text>
-        </button>
-        <!-- #endif -->
-        <!-- #ifdef MP-XHS -->
-        <view v-if="!uploading">
-          <view class="xhs-ready-card">
-            <text class="xhs-ready-title">图文草稿已准备</text>
-            <text class="xhs-ready-desc">正文含“AI 辅助整理”标识。点击下方按钮后仍需在小红书内核对并确认发布。</text>
+      <view class="publish-card">
+        <view class="publish-card-heading">
+          <text class="publish-mark">小</text>
+          <view>
+            <text class="publish-card-title">发布到小红书</text>
+            <text class="publish-card-desc">不会自动保存图片，最终发布由你确认</text>
           </view>
-          <post-note-button
-            v-if="canPublish"
-            class="xhs-sdk-step"
-            :title="draft?.title"
-            :content="noteContent"
-            :media-info="mediaInfoJson"
-            :tags="draft?.tags?.join(',')"
-            @success="onPostNoteSuccess"
-            @error="onPostNoteError"
-          >
-            <text>📕</text>
-            <text>立即发布到小红书</text>
-            <text>›</text>
-          </post-note-button>
-          <button v-else class="xhs-sdk-step xhs-sdk-disabled" @click="showConfirmationHint">
-            <text>请先返回核对真实内容</text>
-          </button>
         </view>
-        <view v-if="uploading" class="loading-mask-inline">
-          <text>正在上传图片...</text>
-        </view>
+        <!-- #ifdef MP-XHS -->
+        <post-note-button
+          v-if="canPublish"
+          class="xhs-sdk-step"
+          :title="draft?.title"
+          :content="noteContent"
+          :media-info="mediaInfoJson"
+          :tags="draft?.tags?.join(',')"
+          @click="copyDraft"
+          @success="onPostNoteSuccess"
+          @error="onPostNoteError"
+        >
+          <text>确认内容并发布</text>
+          <text>›</text>
+        </post-note-button>
+        <button v-else class="xhs-sdk-step xhs-sdk-disabled" @click="showConfirmationHint">
+          <text>{{ contentComplete ? '请先勾选内容确认' : '请先完善分享内容' }}</text>
+        </button>
+        <!-- #endif -->
+        <!-- #ifdef H5 -->
+        <button class="primary-button" :disabled="!canPublish" @click="handleGoToPublish">
+          <text>复制文案并打开小红书</text>
+          <text>›</text>
+        </button>
+        <!-- #endif -->
+        <!-- #ifdef MP-WEIXIN -->
+        <button class="primary-button" :disabled="!canPublish" @click="handleMiniProgramPublish">
+          <text>复制文案，下一步</text>
+          <text>›</text>
+        </button>
         <!-- #endif -->
       </view>
 
       <view v-if="publishMessage" class="publish-message">{{ publishMessage }}</view>
-
     </view>
 
-    <!-- Bottom CTA -->
-    <view class="bottom-cta">
-      <button v-if="step === 'intro'" class="primary-button" @click="handleGenerate">
-        <text>开始整理内容</text>
-        <text>›</text>
-      </button>
-      <!-- #ifdef H5 -->
-      <button v-if="step === 'result'" class="primary-button" :disabled="!canPublish" @click="handleGoToPublish">
-        <text>去小红书发布</text>
-        <text>›</text>
-      </button>
-      <!-- #endif -->
-      <!-- #ifdef MP-WEIXIN -->
-      <button v-if="step === 'result'" class="primary-button" :disabled="!canPublish" @click="handleMiniProgramPublish">
-        <text>保存并发布</text>
-        <text>›</text>
-      </button>
-      <!-- #endif -->
-      <!-- #ifdef MP-XHS -->
-      <button v-if="step === 'result'" class="primary-button" :disabled="!canPublish" @click="handleMpXhsCopyAndPublish">
-        <text>准备图文并发布</text>
-        <text>›</text>
-      </button>
-      <!-- #endif -->
+    <!-- #ifdef MP-WEIXIN -->
+    <view v-if="step === 'publish' && draft" class="screen publish-screen">
+      <view class="publish-hero">
+        <text class="publish-hero-title">文案已经复制</text>
+        <text class="publish-hero-desc">需要图片时，请返回上一页单独点击“保存图片”，然后打开小红书完成发布。</text>
+      </view>
+      <button class="secondary-button" @click="step = 'result'">返回分享内容</button>
     </view>
+    <!-- #endif -->
+
+    <!-- #ifdef H5 -->
+    <view v-if="step === 'publish' && draft" class="screen publish-screen">
+      <view class="publish-hero">
+        <text class="publish-hero-title">正在打开小红书</text>
+        <text class="publish-hero-desc">文案已经复制。如未自动打开，请返回后再次点击发布按钮。</text>
+      </view>
+      <button class="secondary-button" @click="step = 'result'">返回分享内容</button>
+    </view>
+    <!-- #endif -->
   </view>
 </template>
 
@@ -234,18 +163,21 @@ import { clearShareState, saveShareState } from '../../utils/localState'
 import { generateShareDraft } from '../../utils/qwen'
 import { CopyPublisher } from '../../utils/publishers'
 // #ifdef H5
-import { DeeplinkPublisher, NativeSharePublisher, XhsSchemePublisher } from '../../utils/publishers'
+import { DeeplinkPublisher } from '../../utils/publishers'
 // #endif
 import type { AppStep, MockAsset, ShareDraft } from '../../types'
 
 const progressSteps = ['读取内容入口', '准备记录字段', '匹配现场素材', '打开编辑草稿']
+const handoffApiUrl = 'https://papaya-manatee-1a0d8b.netlify.app/.netlify/functions/share-handoff'
+const handoffIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
+const entrySource = ref('qrcode')
 const campaign = computed(() => ({
-  source: 'qrcode',
+  source: entrySource.value,
   campaign: 'huizhi-share',
 }))
 
-const step = ref<AppStep>('intro')
+const step = ref<AppStep>('generating')
 const draft = ref<ShareDraft | null>(null)
 const asset = ref<MockAsset>(mockAssets[0])
 const assetCursor = ref(0)
@@ -254,6 +186,8 @@ const error = ref('')
 const copied = ref(false)
 const publishMessage = ref('')
 const contentConfirmed = ref(false)
+const pendingHandoffId = ref('')
+const editingDraft = ref(false)
 
 const contentComplete = computed(() => Boolean(
   (draft.value?.title.trim().length ?? 0) >= 2
@@ -275,7 +209,6 @@ const noteContent = computed(() => {
 })
 
 const uploadedImageUrl = ref('')
-const uploading = ref(false)
 
 const mediaInfoJson = computed(() => {
   const url = uploadedImageUrl.value || asset.value.url
@@ -288,9 +221,118 @@ function getQueryValue(query: Record<string, unknown>, key: string) {
   return Array.isArray(value) ? String(value[0] || '') : String(value || '')
 }
 
+function textValue(value: unknown, limit: number) {
+  return typeof value === 'string' ? value.trim().slice(0, limit) : ''
+}
+
+function isSafeImageUrl(value: string) {
+  if (!/^https:\/\/[^\s/?#]+(?:[/?#]|$)/i.test(value)) return false
+  const authority = value.slice('https://'.length).split(/[/?#]/, 1)[0]
+  return Boolean(authority)
+    && !authority.includes('@')
+    && !/\.(?:svg|html?|js|json|pdf|mp4|mov|gif)(?:[?#]|$)/i.test(value)
+}
+
+function requestHandoff(handoffId: string): Promise<any> {
+  return new Promise((resolve, reject) => {
+    uni.request({
+      url: `${handoffApiUrl}?id=${encodeURIComponent(handoffId)}`,
+      method: 'GET',
+      timeout: 12000,
+      success(response) {
+        const data = response.data as any
+        if (response.statusCode < 200 || response.statusCode >= 300 || !data?.ok) {
+          reject(new Error(textValue(data?.message, 120) || '没有找到这份分享草稿'))
+          return
+        }
+        resolve(data)
+      },
+      fail(requestError) {
+        reject(new Error(requestError.errMsg?.includes('timeout')
+          ? '连接超时，请返回活动页重试'
+          : '暂时无法读取分享草稿，请检查网络后重试'))
+      },
+    })
+  })
+}
+
+function applyHandoffResponse(data: any, handoffId: string) {
+  const title = textValue(data?.title, 20)
+  const body = textValue(data?.body, 1000)
+  const imageUrl = textValue(data?.imageUrl, 2048)
+  const tags = Array.isArray(data?.tags)
+    ? data.tags.map((tag: unknown) => textValue(tag, 24)).filter(Boolean).slice(0, 8)
+    : []
+  const expiresAt = Date.parse(String(data?.expiresAt || ''))
+
+  if (data?.handoffId !== handoffId || !title || !body || !tags.length
+      || !isSafeImageUrl(imageUrl) || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    throw new Error('分享草稿内容无效或已过期，请返回活动页重新生成')
+  }
+
+  draft.value = {
+    title,
+    body,
+    tags,
+    materialType: 'image',
+    style: 'real_experience',
+    cta: '',
+  }
+  asset.value = {
+    id: `handoff-${handoffId}`,
+    type: 'image',
+    title: '活动页已准备素材',
+    keywords: [],
+    url: imageUrl,
+    tone: '来自活动页',
+  }
+  entrySource.value = ['nfc', 'qrcode', 'qr', 'direct'].includes(String(data?.source))
+    ? String(data.source)
+    : 'qrcode'
+  uploadedImageUrl.value = imageUrl
+  copied.value = false
+  contentConfirmed.value = false
+  editingDraft.value = false
+  publishMessage.value = '文案和图片已从活动页带入，请核对真实内容后继续。'
+  saveShareState({ draft: draft.value, asset: asset.value })
+  step.value = 'result'
+}
+
+async function loadHandoffDraft(handoffId: string) {
+  if (!handoffIdPattern.test(handoffId)) {
+    step.value = 'generating'
+    error.value = '分享草稿编号无效，请返回活动页重新打开'
+    return
+  }
+
+  pendingHandoffId.value = handoffId
+  step.value = 'generating'
+  error.value = ''
+  loadingIndex.value = 0
+  const timer = setInterval(() => {
+    loadingIndex.value = Math.min(loadingIndex.value + 1, progressSteps.length - 1)
+  }, 520)
+
+  try {
+    applyHandoffResponse(await requestHandoff(handoffId), handoffId)
+  } catch (loadError) {
+    error.value = loadError instanceof Error ? loadError.message : '暂时无法读取分享草稿'
+  } finally {
+    clearInterval(timer)
+  }
+}
+
+function retryCurrentLoad() {
+  if (pendingHandoffId.value) {
+    void loadHandoffDraft(pendingHandoffId.value)
+    return
+  }
+  void handleGenerate()
+}
+
 function tryApplyHandoffDraft(query: Record<string, unknown>) {
   const rawDraft = getQueryValue(query, 'draft') || getQueryValue(query, 'xhsDraft')
-  if (!rawDraft) return
+  if (!rawDraft) return false
 
   try {
     let parsed: any
@@ -308,7 +350,7 @@ function tryApplyHandoffDraft(query: Record<string, unknown>) {
       cta: '',
     }
 
-    if (!nextDraft.body) return
+    if (!nextDraft.body) return false
 
     draft.value = nextDraft
     const firstAsset = Array.isArray(parsed.assets) ? String(parsed.assets[0] || '') : ''
@@ -324,57 +366,28 @@ function tryApplyHandoffDraft(query: Record<string, unknown>) {
     }
     copied.value = false
     contentConfirmed.value = false
+    editingDraft.value = false
     uploadedImageUrl.value = firstAsset || ''
     publishMessage.value = '内容已从活动页带入，请先核对并确认内容真实。'
     step.value = 'result'
+    return true
   } catch (err) {
     console.log('[handoff-draft] parse failed', err)
+    return false
   }
 }
 
 onLoad((query) => {
-  tryApplyHandoffDraft((query || {}) as Record<string, unknown>)
+  const normalizedQuery = (query || {}) as Record<string, unknown>
+  const handoffId = getQueryValue(normalizedQuery, 'handoffId')
+  if (handoffId) {
+    void loadHandoffDraft(handoffId)
+    return
+  }
+  if (!tryApplyHandoffDraft(normalizedQuery)) {
+    void handleGenerate()
+  }
 })
-
-async function uploadAssetToCloud(): Promise<string> {
-  if (!asset.value.url) return ''
-  const ext = asset.value.url.split('.').pop() || 'jpg'
-  const cloudPath = `huizhi/${Date.now()}.${ext}`
-
-  function doUpload(filePath: string): Promise<string> {
-    return new Promise((resolve, reject) => {
-      uniCloud.uploadFile({
-        filePath,
-        cloudPath,
-        success(upRes) {
-          let fileUrl = upRes.fileID
-          if (fileUrl && !fileUrl.startsWith('https://')) {
-            uniCloud.getTempFileURL({
-              fileList: [fileUrl],
-              success(r) {
-                const list = r.fileList || []
-                resolve(list[0]?.tempFileURL || list[0]?.url || fileUrl)
-              },
-              fail() { resolve(fileUrl) }
-            })
-          } else {
-            resolve(fileUrl)
-          }
-        },
-        fail: reject
-      })
-    })
-  }
-
-  try {
-    return await doUpload(asset.value.url)
-  } catch (_) {
-    const dlRes = await new Promise<any>((resolve, reject) => {
-      uni.downloadFile({ url: asset.value.url, success: resolve, fail: reject })
-    })
-    return await doUpload(dlRes.tempFilePath)
-  }
-}
 
 clearShareState()
 
@@ -400,6 +413,7 @@ async function handleGenerate() {
     asset.value = selected
     assetCursor.value = 0
     contentConfirmed.value = false
+    editingDraft.value = false
     saveShareState({ draft: generated, asset: selected })
     setTimeout(() => { step.value = 'result' }, 450)
   } catch (err) {
@@ -427,6 +441,10 @@ function updateDraftTitle(event: any) {
   draft.value.title = String(event.detail?.value || '').slice(0, 20)
   contentConfirmed.value = false
   saveShareState({ draft: draft.value, asset: asset.value })
+}
+
+function toggleDraftEditing() {
+  editingDraft.value = !editingDraft.value
 }
 
 function updateDraftBody(event: any) {
@@ -492,17 +510,28 @@ function downloadCurrentAsset() {
     },
   })
   // #endif
+  // #ifdef MP-XHS
+  uni.downloadFile({
+    url: asset.value.url,
+    success: (res) => {
+      uni.saveImageToPhotosAlbum({
+        filePath: res.tempFilePath,
+        success: () => {
+          uni.showToast({ title: '图片已保存到相册', icon: 'none' })
+        },
+        fail: () => {
+          uni.showToast({ title: '保存失败，请检查相册权限', icon: 'none' })
+        },
+      })
+    },
+    fail: () => {
+      uni.showToast({ title: '图片下载失败，请重试', icon: 'none' })
+    },
+  })
+  // #endif
 }
 
 // #ifdef H5
-async function openTextNoteFallback() {
-  if (!draft.value) return
-  const payload = getPayload()
-  if (!payload) return
-  const result = await new DeeplinkPublisher('note').publish(payload)
-  publishMessage.value = result.message || ''
-}
-
 function getPayload() {
   if (!draft.value) return null
   return {
@@ -513,39 +542,6 @@ function getPayload() {
   }
 }
 
-async function androidSystemShareFirst() {
-  const payload = getPayload()
-  if (!payload) return
-  publishMessage.value = ''
-
-  await new CopyPublisher().publish(payload)
-  copied.value = true
-
-  const shareResult = await new NativeSharePublisher().publish(payload).catch(() => ({ success: false } as any))
-
-  if (shareResult.success) {
-    publishMessage.value = '文案已复制，已调起系统分享。请选择小红书；如果文案没有自动带入，请长按粘贴。'
-    return
-  }
-
-  const deepResult = await new DeeplinkPublisher().publish(payload)
-  publishMessage.value = deepResult.message || ''
-}
-
-async function nativeShareToRedbook() {
-  const payload = getPayload()
-  if (!payload) return
-  publishMessage.value = ''
-
-  const result = await new NativeSharePublisher().publish(payload).catch(() => null)
-  if (result?.success) return
-
-  await new CopyPublisher().publish(payload)
-  copied.value = true
-  const deepResult = await new DeeplinkPublisher().publish(payload)
-  publishMessage.value = deepResult.message || ''
-}
-
 async function openRedbook() {
   const payload = getPayload()
   if (!payload) return
@@ -553,17 +549,10 @@ async function openRedbook() {
   publishMessage.value = result.message || ''
 }
 
-async function recommendedPublish() {
-  if (/Android/i.test(navigator.userAgent)) {
-    await androidSystemShareFirst()
-    return
-  }
-  await nativeShareToRedbook()
-}
-
 async function handleGoToPublish() {
   if (!draft.value) return
   if (!ensureContentReady()) return
+  await copyDraft()
   await openRedbook()
   step.value = 'publish'
 }
@@ -571,62 +560,16 @@ async function handleGoToPublish() {
 // #endif
 
 // #ifdef MP-WEIXIN
-async function saveImageToAlbum() {
-  if (!draft.value) return
-  uni.downloadFile({
-    url: asset.value.url,
-    success: (res) => {
-      uni.saveImageToPhotosAlbum({
-        filePath: res.tempFilePath,
-        success: () => {
-          publishMessage.value = '图片已保存到相册，请打开小红书 App 选择此图片发布。'
-        },
-        fail: () => {
-          publishMessage.value = '保存失败，请长按图片手动保存到相册。'
-        },
-      })
-    },
-    fail: () => {
-      publishMessage.value = '下载失败，请重试。'
-    },
-  })
-}
-
 async function handleMiniProgramPublish() {
   if (!draft.value) return
   if (!ensureContentReady()) return
   await copyDraft()
-  saveImageToAlbum()
+  publishMessage.value = '文案已复制。需要图片时，请单独点击上方“保存图片”。'
   step.value = 'publish'
 }
 // #endif
 
 // #ifdef MP-XHS
-async function handleMpXhsPublish() {
-  if (!draft.value) return
-  if (!ensureContentReady()) return
-  uploading.value = true
-  publishMessage.value = '正在准备图片，请稍等...'
-  try {
-    const url = await uploadAssetToCloud()
-    uploadedImageUrl.value = url
-    publishMessage.value = '图片和文案已准备好，请点击官方发布按钮继续。'
-    step.value = 'publish'
-  } catch (err: any) {
-    publishMessage.value = ''
-    uni.showToast({ title: '图片上传失败: ' + (err.errMsg || String(err)), icon: 'none' })
-  } finally {
-    uploading.value = false
-  }
-}
-
-async function handleMpXhsCopyAndPublish() {
-  if (!draft.value) return
-  if (!ensureContentReady()) return
-  await copyDraft()
-  await handleMpXhsPublish()
-}
-
 function onPostNoteSuccess(e: any) {
   console.log('[post-note-button] success', JSON.stringify(e))
   publishMessage.value = '已调起小红书官方发布流程，请按页面提示确认发布。'
@@ -686,7 +629,7 @@ function onPostNoteError(e: any) {
 }
 
 .screen {
-  padding: 0 20px 104px;
+  padding: 0 20px 32px;
   animation: enter 360ms ease both;
 }
 
@@ -843,12 +786,42 @@ function onPostNoteError(e: any) {
 }
 
 .loader-icon {
-  font-size: 36px;
-  animation: spin 900ms linear infinite;
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: 0;
+  animation: breathe 900ms ease-in-out infinite alternate;
 }
 
-@keyframes spin {
-  to { transform: rotate(360deg); }
+@keyframes breathe {
+  to { transform: scale(1.08); opacity: 0.72; }
+}
+
+.result-heading {
+  padding: 10px 2px 18px;
+}
+
+.result-kicker {
+  display: block;
+  color: #2e7d32;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.result-title {
+  display: block;
+  margin-top: 7px;
+  color: #17201b;
+  font-size: 27px;
+  line-height: 1.18;
+  font-weight: 900;
+}
+
+.result-desc {
+  display: block;
+  margin-top: 9px;
+  color: #64716a;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .gen-title {
@@ -937,8 +910,10 @@ function onPostNoteError(e: any) {
 
 .preview-card {
   overflow: hidden;
-  border-radius: 24px;
-  background: #17201b;
+  border: 1px solid rgba(23, 32, 27, 0.08);
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: 0 12px 30px rgba(23, 32, 27, 0.06);
 }
 
 .preview-card image {
@@ -954,7 +929,7 @@ function onPostNoteError(e: any) {
   justify-content: space-between;
   gap: 10px;
   padding: 12px;
-  color: #f8f5ec;
+  color: #27332c;
   font-size: 13px;
   font-weight: 800;
 }
@@ -964,12 +939,18 @@ function onPostNoteError(e: any) {
   align-items: center;
   gap: 6px;
   padding: 8px 10px;
-  border-radius: 999px;
-  color: #17201b;
-  background: #e0ff6c;
+  min-height: 36px;
+  border-radius: 10px;
+  color: #203128;
+  background: #f1f5ee;
   font-size: 12px;
   font-weight: 800;
   border: 0;
+}
+
+.asset-btn-muted {
+  color: #526058;
+  background: #f7f8f4;
 }
 
 .asset-actions {
@@ -991,6 +972,56 @@ function onPostNoteError(e: any) {
   background: #edf6f1;
   font-size: 12px;
   font-weight: 800;
+}
+
+.ai-disclosure > view {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ai-label {
+  color: #5e7567;
+  font-size: 10px;
+}
+
+.edit-draft-button {
+  min-height: 34px;
+  margin: 0;
+  padding: 0 11px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(49, 87, 66, 0.12);
+  border-radius: 10px;
+  color: #315742;
+  background: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 34px;
+}
+
+.draft-preview {
+  padding: 17px 2px 4px;
+}
+
+.draft-preview-title,
+.draft-preview-body {
+  display: block;
+}
+
+.draft-preview-title {
+  color: #17201b;
+  font-size: 21px;
+  line-height: 1.35;
+  font-weight: 900;
+}
+
+.draft-preview-body {
+  margin-top: 16px;
+  color: #37453d;
+  font-size: 14px;
+  line-height: 1.85;
+  white-space: pre-wrap;
 }
 
 .field-label {
@@ -1085,6 +1116,58 @@ function onPostNoteError(e: any) {
 
 .action-row button {
   flex: 1;
+}
+
+.draft-card {
+  box-shadow: 0 12px 30px rgba(23, 32, 27, 0.045);
+}
+
+.publish-card {
+  margin-top: 14px;
+  padding: 16px;
+  border: 1px solid rgba(255, 36, 66, 0.12);
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: 0 12px 30px rgba(23, 32, 27, 0.045);
+}
+
+.publish-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.publish-mark {
+  width: 42px;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border-radius: 13px;
+  color: #ffffff;
+  background: #ff2442;
+  font-size: 20px;
+  font-weight: 900;
+}
+
+.publish-card-title,
+.publish-card-desc {
+  display: block;
+}
+
+.publish-card-title {
+  color: #17201b;
+  font-size: 16px;
+  font-weight: 900;
+}
+
+.publish-card-desc {
+  margin-top: 3px;
+  color: #7a8580;
+  font-size: 11px;
+  line-height: 1.45;
 }
 
 .secondary-button {
@@ -1184,8 +1267,8 @@ function onPostNoteError(e: any) {
   line-height: 1.55;
 }
 
-.publish-steps button.xhs-sdk-step,
-.publish-steps post-note-button.xhs-sdk-step {
+.publish-card button.xhs-sdk-step,
+.publish-card post-note-button.xhs-sdk-step {
   margin-bottom: 6px;
   padding: 0 14px;
   border-radius: 16px;
@@ -1197,11 +1280,12 @@ function onPostNoteError(e: any) {
   align-items: center;
   gap: 10px;
   min-height: 58px;
-  text-align: left;
+  justify-content: center;
+  text-align: center;
   border: 0;
 }
 
-.publish-steps button.xhs-sdk-disabled {
+.publish-card button.xhs-sdk-disabled {
   justify-content: center;
   color: #7a8580;
   background: #eef1ef;

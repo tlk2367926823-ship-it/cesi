@@ -451,6 +451,18 @@ test("mobile deeplinks report only a navigation request, not a confirmed publica
   assert.deepEqual(desktop.navigations, []);
 });
 
+test("Android app fallback uses an intent URL with the official Xiaohongshu package", async () => {
+  const { module, navigations } = publisherHarness({
+    navigator: { userAgent: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/125 Mobile" },
+  });
+  const result = await new module.DeeplinkPublisher("home").publish(payload);
+  assert.equal(result.outcome, "requested");
+  assert.equal(navigations.length, 1);
+  assert.match(navigations[0], /^intent:\/\/home#Intent;scheme=xhsdiscover;/);
+  assert.match(navigations[0], /package=com\.xingin\.xhs;/);
+  assert.match(navigations[0], /S\.browser_fallback_url=https%3A%2F%2Fwww\.xiaohongshu\.com%2Fexplore;/);
+});
+
 test("review links reject missing and hostile destinations without routing to another store", async () => {
   const scenarios = [
     ["meituan", undefined],

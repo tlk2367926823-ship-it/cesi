@@ -8,6 +8,8 @@ function jsonResponse(statusCode, body) {
       "access-control-allow-origin": "*",
       "access-control-allow-methods": "POST,DELETE,OPTIONS",
       "access-control-allow-headers": "content-type,authorization",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
     },
   });
 }

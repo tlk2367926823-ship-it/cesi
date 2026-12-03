@@ -103,10 +103,10 @@ function postBody(overrides = {}) {
   };
 }
 
-function postRequest(body = postBody()) {
+function postRequest(body = postBody(), origin = ORIGIN, headers = {}) {
   return new Request(`${ORIGIN}/.netlify/functions/share-handoff`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...(origin ? { origin } : {}), ...headers },
     body: JSON.stringify(body),
   });
 }
@@ -125,6 +125,8 @@ test("creates a short-lived server-side draft and returns its miniapp launch URL
   const payload = await response.json();
   assert.equal(payload.handoffId, HANDOFF_ID);
   assert.equal(payload.launchUrl, buildMiniappLaunchUrl(HANDOFF_ID, env));
+  assert.equal(response.headers.get("access-control-allow-origin"), ORIGIN);
+  assert.equal(response.headers.get("vary"), "origin");
   const inserted = database.calls.find((call) => call.operation === "insert").row;
   assert.equal(inserted.image_url, `${ORIGIN}/mock-assets/coach-car.png`);
   assert.equal(inserted.status, "created");
@@ -156,6 +158,46 @@ test("rejects unsafe media, invalid merchants, and unsupported methods", async (
   const missing = harness({ missingMerchant: true });
   assert.equal((await missing.handler(postRequest())).status, 404);
   assert.equal((await missing.handler(new Request(`${ORIGIN}/.netlify/functions/share-handoff`, { method: "DELETE" }))).status, 405);
+});
+
+test("only trusted H5 origins can create handoffs while miniapp reads stay public", async () => {
+  const previewOrigin = "https://deploy-preview-12--product.example.netlify.app";
+  const { handler, database } = harness();
+  const previewHandler = createShareHandoffHandler({
+    env: { ...env, DEPLOY_PRIME_URL: previewOrigin },
+    getClient: () => database.client,
+    now: () => NOW,
+    makeId: () => HANDOFF_ID,
+    logger: { error() {} },
+  });
+
+  const preview = await previewHandler(postRequest(postBody(), previewOrigin));
+  assert.equal(preview.status, 201);
+  assert.equal(preview.headers.get("access-control-allow-origin"), previewOrigin);
+
+  const hostile = await handler(postRequest(postBody(), "https://attacker.example"));
+  assert.equal(hostile.status, 403);
+  assert.equal(hostile.headers.get("access-control-allow-origin"), null);
+
+  const missing = await handler(postRequest(postBody(), null));
+  assert.equal(missing.status, 403);
+  assert.equal(database.calls.filter((call) => call.operation === "insert").length, 1);
+
+  const forgedSite = await handler(postRequest(postBody(), ORIGIN, { "sec-fetch-site": "cross-site" }));
+  assert.equal(forgedSite.status, 403);
+
+  const preflight = await handler(new Request(`${ORIGIN}/.netlify/functions/share-handoff`, {
+    method: "OPTIONS",
+    headers: { origin: ORIGIN },
+  }));
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), ORIGIN);
+
+  const read = await handler(new Request(`${ORIGIN}/.netlify/functions/share-handoff?id=${HANDOFF_ID}`, {
+    headers: { origin: "https://miniapp.invalid" },
+  }));
+  assert.equal(read.status, 200);
+  assert.equal(read.headers.get("access-control-allow-origin"), "*");
 });
 
 test("missing database migration returns an actionable message without leaking details", async () => {
