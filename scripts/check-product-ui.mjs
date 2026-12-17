@@ -213,10 +213,12 @@ try {
   {
     const { page, state } = await fixture();
     await generate(page);
-    const prepareMiniapp = page.getByRole("button", { name: "复制文案并打开小红书", exact: true });
-    await prepareMiniapp.click();
-    await page.getByRole("button", { name: "文案已复制，点击打开小红书", exact: true }).waitFor();
-    const openMiniapp = page.getByRole("button", { name: "文案已复制，点击打开小红书", exact: true });
+    const openMiniapp = page.getByRole("button", { name: "复制文案并打开小红书", exact: true });
+    await page.waitForFunction(() => {
+      const button = [...document.querySelectorAll("button")].find(item => item.textContent?.includes("复制文案并打开小红书"));
+      return button && !button.disabled;
+    });
+    assert.equal(state.handoffCalls, 1, "The handoff link must be prepared before the publish click");
     await openMiniapp.click();
     await page.getByText("本地预览已完成草稿交接，但不会打开小红书；部署后可进行真机测试", { exact: true }).waitFor();
     assert.equal(state.handoffCalls, 1);

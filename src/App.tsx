@@ -59,6 +59,7 @@ export default function App() {
   const [mediaRetry, setMediaRetry] = useState(0);
   const [xhs, setXhs] = useState<XhsPreparation | null>(null);
   const [xhsHandoff, setXhsHandoff] = useState<XhsMiniappHandoff | null>(null);
+  const [handoffRetry, setHandoffRetry] = useState(0);
   const [xhsError, setXhsError] = useState("");
   const [xhsRetry, setXhsRetry] = useState(0);
   const [publishBusy, setPublishBusy] = useState(false);
@@ -225,6 +226,29 @@ export default function App() {
     return () => { controller.abort(); window.clearTimeout(timeout); };
   }, [draft, platform, profile.id, profileState, xhsRetry]);
 
+  useEffect(() => {
+    if (context.isAdmin || profileState !== "ready" || step !== "result" || !draft || platform !== "redbook") return;
+    const controller = new AbortController();
+    setXhsHandoff(null);
+    setXhsFlowState("connecting");
+    void createXhsMiniappHandoff({
+      merchantId: profile.id,
+      source: context.source,
+      payload: { ...draft, assets: [asset.url] },
+      signal: controller.signal,
+    }).then(handoff => {
+      if (controller.signal.aborted) return;
+      setXhsHandoff(handoff);
+      setXhsFlowState("prepared");
+    }).catch(err => {
+      if (controller.signal.aborted) return;
+      setXhsHandoff(null);
+      setXhsFlowState("fallback");
+      setMessage(err instanceof Error ? err.message : "小红书跳转准备失败，请重试");
+    });
+    return () => controller.abort();
+  }, [asset.url, context.isAdmin, context.source, draft, handoffRetry, platform, profile.id, profileState, step]);
+
   function persist(nextDraft: ShareDraft, nextAsset: MockAsset, nextPlatform = platform) {
     const saved = saveShareState({ draft: nextDraft, asset: nextAsset, platform: nextPlatform }, scope);
     setStorageNotice(saved ? "" : "浏览器未能保存草稿，请在离开前复制文案。");
@@ -289,7 +313,7 @@ export default function App() {
     });
   }
 
-  async function copyDraft() {
+  async function copyDraft(silent = false) {
     if (!payload || copyLock.current) return;
     copyLock.current = true;
     const revision = draftRevision.current;
@@ -297,7 +321,7 @@ export default function App() {
       const result = await new CopyPublisher().publish(payload);
       if (!mounted.current || draftRevision.current !== revision) return;
       setCopied(result.success);
-      setMessage(result.message || "");
+      if (!silent || !result.success) setMessage(result.message || "");
     } finally {
       copyLock.current = false;
     }
@@ -388,8 +412,9 @@ export default function App() {
     const expiresAt = Date.parse(handoff.expiresAt);
     if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
       setXhsHandoff(null);
-      setXhsFlowState("ready");
-      void publish("recommended");
+      setXhsFlowState("connecting");
+      setMessage("跳转链接已过期，正在更新，请稍候再点一次。");
+      setHandoffRetry(value => value + 1);
       return;
     }
 
@@ -460,21 +485,7 @@ export default function App() {
       } else if (mode === "manual") {
         result = await new DeeplinkPublisher("home").publish(payload);
       } else if (mode === "recommended") {
-        const handoff = await createXhsMiniappHandoff({
-          merchantId: profile.id,
-          source: context.source,
-          payload,
-          signal: controller.signal,
-        });
-        setXhsHandoff(handoff);
-        result = {
-          success: true,
-          mode: "api",
-          outcome: "requested",
-          message: "内容已准备好，请再点一次下方按钮打开小红书。",
-        };
-        setXhsFlowState("prepared");
-        lastPublishMode.current = null;
+        throw new Error("小红书跳转尚未准备好，请稍候后重试");
       } else if (mode === "official" && xhs?.enabled) {
         if (!copied) throw new Error("文案尚未复制");
         if (Date.now() >= (xhs.validUntil || 0)) {
@@ -522,11 +533,16 @@ export default function App() {
 
   async function copyAndOpenSelectedPlatform() {
     if (!payload || publishLock.current || platformAdapting) return;
-    await copyDraft();
-    if (platform === "redbook" && xhsHandoff) {
+    if (platform === "redbook") {
+      if (!xhsHandoff) {
+        setMessage(xhsFlowState === "fallback" ? "小红书连接暂时不可用，请使用下方重试或备用方式。" : "正在准备小红书跳转，请稍候。");
+        return;
+      }
+      void copyDraft(true);
       openPreparedXhsMiniapp(xhsHandoff);
       return;
     }
+    await copyDraft();
     await publish();
   }
 
@@ -609,11 +625,14 @@ export default function App() {
                   </span>
                   <span className={["opened", "fallback", "returned"].includes(xhsFlowState) ? "active" : ""}><Check size={18} /><span><strong>发布确认</strong><small>{xhsFlowState === "returned" ? "请核对结果" : xhsFlowState === "fallback" ? "请选择备用方式" : xhsFlowState === "opened" ? "等待你确认" : "在小红书内完成"}</small></span></span>
                 </div>
-                <p>{xhsFlowState === "prepared"
-                  ? "内容已准备好。请再点一次下方按钮，打开小红书。"
+                <p>{xhsFlowState === "connecting"
+                  ? "正在准备安全跳转链接，准备好后点一次下方按钮即可打开小红书。"
+                  : xhsFlowState === "prepared"
+                    ? "内容已准备好。点一次下方按钮即可打开小红书。"
                   : xhsFlowState === "fallback"
                     ? "没有成功进入小程序也没关系，文案和图片仍保留在本页。"
                   : "系统会把文案和图片传到小程序，发布前请你再次确认。"}</p>
+                {xhsFlowState === "fallback" && !xhsHandoff && <button className="secondary-button" onClick={() => setHandoffRetry(value => value + 1)}><RefreshCw size={16} />重新准备跳转</button>}
               </section>}
               {platform === "redbook" && <details className={`fallback-panel${xhsFlowState === "fallback" ? " urgent" : ""}`} open={xhsFlowState === "fallback"}>
                 <summary><span>{xhsFlowState === "fallback" ? "小程序没打开？请选择备用方式" : "更多打开方式"}</span><ChevronDown size={16} aria-hidden="true" /></summary>
@@ -635,12 +654,13 @@ export default function App() {
             {message && <p className="publish-message">{message}</p>}{storageNotice && <p className="storage-notice">{storageNotice}</p>}
           </div>}
           {step === "result" && <footer className="bottom-cta">
-            <button className="primary-button" disabled={platformAdapting || publishBusy || (platform === "redbook" && mediaState !== "ready")} onClick={() => void copyAndOpenSelectedPlatform()}>
+            <button className="primary-button" disabled={platformAdapting || publishBusy || (platform === "redbook" && (mediaState !== "ready" || !xhsHandoff))} onClick={() => void copyAndOpenSelectedPlatform()}>
               {publishBusy ? <Loader2 className="spin" size={20} /> : <Send size={20} />}
               {platformAdapting ? `正在优化${platformName(platform)}文案`
                 : platform !== "redbook" ? `复制文案并打开${platformName(platform)}`
-                : publishBusy ? (xhsFlowState === "connecting" ? "正在准备小红书草稿" : "正在打开小红书")
-                  : xhsFlowState === "prepared" ? "文案已复制，点击打开小红书"
+                : publishBusy ? "正在打开小红书"
+                  : xhsFlowState === "connecting" ? "正在准备小红书跳转"
+                    : xhsFlowState === "prepared" ? "复制文案并打开小红书"
                   : ["opened", "returned"].includes(xhsFlowState) ? "复制文案并重新打开小红书" : "复制文案并打开小红书"}
               <ChevronRight size={18} />
             </button>
